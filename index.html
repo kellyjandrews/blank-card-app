@@ -14,7 +14,7 @@ html,body{margin:0;height:100%;background:#000;color:#f2f2f2;font:16px/1.4 -appl
 header{height:52px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;flex:none}
 #title{font-weight:600;font-size:17px;padding:10px 0}
 #flash{width:24px;height:24px;transition:opacity .25s}
-#zone{flex:1;margin:0 8px;border-radius:16px;background:#141414;position:relative;overflow:hidden;touch-action:manipulation}
+#zone{flex:1;margin:0 8px;border-radius:16px;background:#141414;position:relative;overflow:hidden;touch-action:none}
 #zone i{position:absolute;background:#ffffff14;pointer-events:none}
 #zone video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
 #zone p{position:absolute;inset:0;margin:auto;height:3em;color:#7d7d7d;font-size:15px;text-align:center;pointer-events:none}
@@ -104,7 +104,8 @@ const buzz=()=>{try{navigator.vibrate&&navigator.vibrate(25)}catch(e){}};
 
 /* ---------- secret clock taps ---------- */
 let pend=null,pendT=0,pendTimer;
-$('zone').addEventListener('pointerup',e=>{
+$('zone').addEventListener('pointerdown',e=>{
+  e.preventDefault();
   const b=$('zone').getBoundingClientRect();
   const x=e.clientX-b.left-b.width/2,y=e.clientY-b.top-b.height/2;
   if(pend&&Date.now()-pendT<6000){
@@ -248,8 +249,8 @@ function evalComp(pix,cnt,w,h,border){
   let hull=convexHull(B);
   if(hull.length<4)return null;
   if(hull.length>120){const st=hull.length/120;hull=Array.from({length:120},(_,i)=>hull[Math.floor(i*st)])}
-  let q=maxQuad(hull);if(!q)return null;
-  q=refine(q,B);
+  let q=sideQuad(hull,B,w,h);
+  if(!q){q=maxQuad(hull);if(!q)return null;q=refine(q,B)}
   const qa=polyArea(q),ha=polyArea(convexHull(B));
   if(qa<=0)return null;
   const fill=Math.min(1,cnt/qa),conv=Math.min(1,qa/ha);
@@ -261,6 +262,46 @@ function evalComp(pix,cnt,w,h,border){
   return {q,score};
 }
 
+/* Find the card's four sides as the four longest straight runs of the hull, then
+   intersect them. A thumb that cuts a corner only shortens a side, so the corner
+   is rebuilt where the sides meet instead of being pulled in. */
+function sideQuad(hull,B,w,h){
+  const n=hull.length;if(n<4)return null;
+  const E=[];
+  for(let i=0;i<n;i++){const a=hull[i],b=hull[(i+1)%n],L=dist(a,b);if(L>0)E.push({i,a,b,L,ang:Math.atan2(b[1]-a[1],b[0]-a[0])})}
+  const angDiff=(x,y)=>{let d=Math.abs(x-y)%(2*Math.PI);return d>Math.PI?2*Math.PI-d:d};
+  // start merging at the sharpest turn so a run is never split across the wrap
+  let start=0,worst=-1;
+  for(let k=0;k<E.length;k++){const d=angDiff(E[k].ang,E[(k+E.length-1)%E.length].ang);if(d>worst){worst=d;start=k}}
+  const runs=[];
+  for(let k=0;k<E.length;k++){
+    const e=E[(start+k)%E.length],cur=runs[runs.length-1];
+    if(cur&&angDiff(cur.ang,e.ang)<0.21){cur.b=e.b;cur.L+=e.L;cur.ang=Math.atan2(cur.b[1]-cur.a[1],cur.b[0]-cur.a[0])}
+    else runs.push({a:e.a,b:e.b,L:e.L,ang:e.ang,ord:k});
+  }
+  if(runs.length<4)return null;
+  const per=runs.reduce((s,r)=>s+r.L,0);
+  const top=runs.slice().sort((x,y)=>y.L-x.L).slice(0,4).sort((x,y)=>x.ord-y.ord);
+  if(top.reduce((s,r)=>s+r.L,0)<per*.6)return null;
+  // fit each side to the boundary pixels along its run
+  const lines=top.map(r=>{
+    const L=dist(r.a,r.b),u=[(r.b[0]-r.a[0])/L,(r.b[1]-r.a[1])/L],nr=[-u[1],u[0]];
+    const pts=[];
+    for(const p of B){const dx=p[0]-r.a[0],dy=p[1]-r.a[1],t=(dx*u[0]+dy*u[1])/L;if(t>.03&&t<.97&&Math.abs(dx*nr[0]+dy*nr[1])<2)pts.push(p)}
+    if(pts.length<6)return [r.a,u];
+    let mx=0,my=0;for(const p of pts){mx+=p[0];my+=p[1]}mx/=pts.length;my/=pts.length;
+    let sxx=0,sxy=0,syy=0;for(const p of pts){const dx=p[0]-mx,dy=p[1]-my;sxx+=dx*dx;sxy+=dx*dy;syy+=dy*dy}
+    const th=.5*Math.atan2(2*sxy,sxx-syy);return [[mx,my],[Math.cos(th),Math.sin(th)]];
+  });
+  const q=[];
+  for(let k=0;k<4;k++){const p=intersect(lines[(k+3)%4],lines[k]);if(!p)return null;
+    if(p[0]<-w*.15||p[1]<-h*.15||p[0]>w*1.15||p[1]>h*1.15)return null;q.push(p)}
+  // must be a convex quad that covers the hull's area well
+  let sign=0;for(let k=0;k<4;k++){const a=q[k],b=q[(k+1)%4],c=q[(k+2)%4],cr=(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);if(!sign)sign=Math.sign(cr);else if(Math.sign(cr)!==sign)return null}
+  const qa=polyArea(q),ha=polyArea(hull);
+  if(qa<ha*.95||qa>ha*1.6)return null;
+  return q;
+}
 function convexHull(P){
   const p=P.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
   if(p.length<3)return p;
@@ -354,8 +395,8 @@ function drawFace({r,s},fw,fh){
   corner();x.save();x.translate(250,350);x.rotate(Math.PI);corner();x.restore();
   if(r==='A'){pip(x,s,125,175,s==='S'?120:96,false);return c}
   if(LAYOUT[r]){
-    const sz=r==='10'||r==='9'?44:48;
-    for(const [px,py] of LAYOUT[r])pip(x,s,50+px*150,40+py*270,sz,py>.5);
+    const big=r==='10'||r==='9',sz=big?38:48;
+    for(let [px,py] of LAYOUT[r]){if(big&&px!==.5)px=px<.5?.2:.8;pip(x,s,50+px*150,40+py*270,sz,py>.5)}
     return c;
   }
   // court cards: original framed design, mirrored top and bottom
