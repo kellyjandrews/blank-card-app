@@ -99,7 +99,7 @@ const SYM={C:'♣',H:'♥',S:'♠',D:'♦'};
 const isRed=s=>s==='H'||s==='D';
 let card={r:'A',s:'S'};
 try{const c=JSON.parse(localStorage.getItem('bc-card'));if(c&&RANKS.includes(c.r)&&SUITS.includes(c.s))card=c}catch(e){}
-const saveCard=()=>{try{localStorage.setItem('bc-card',JSON.stringify(card))}catch(e){}};
+const saveCard=()=>{try{localStorage.setItem('bc-card',JSON.stringify(card))}catch(e){};cardArt(card)};
 const buzz=()=>{try{navigator.vibrate&&navigator.vibrate(25)}catch(e){}};
 
 /* ---------- secret clock taps ---------- */
@@ -152,6 +152,7 @@ async function handle(f){
     baseCanvas=document.createElement('canvas');baseCanvas.width=W;baseCanvas.height=H;
     const bx=baseCanvas.getContext('2d',{willReadFrequently:true});bx.drawImage(img,0,0,W,H);
     baseData=bx.getImageData(0,0,W,H);
+    const im=await cardArt(card);if(im)ready[card.r+card.s]=im;
     const q=detect();
     quad=q||defaultQuad();
     if(q)render();
@@ -422,8 +423,17 @@ const LAYOUT={
   '8':[[CL,RT],[CR,RT],[CL,.5],[CR,.5],[CL,RB],[CR,RB],[CM,.342],[CM,.658]],
   '9':[[CL,RT],[CR,RT],[CL,.395],[CR,.395],[CL,.605],[CR,.605],[CL,RB],[CR,RB],[CM,.5]],
   '10':[[CL,RT],[CR,RT],[CL,.395],[CR,.395],[CL,.605],[CR,.605],[CL,RB],[CR,RB],[CM,.29],[CM,.71]]};
+/* card art: a public domain (CC0) standard deck in cards/, loaded one card at a time */
+const art={};
+function cardArt({r,s}){
+  const k=r+s;
+  if(!art[k])art[k]=new Promise(res=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>res(null);i.src=`cards/${k}.svg`});
+  return art[k];
+}
+const ready={};
 function drawFace({r,s},fw,fh){
   const c=document.createElement('canvas');c.width=fw;c.height=fh;
+  if(ready[r+s]){c.getContext('2d').drawImage(ready[r+s],0,0,fw,fh);return c}
   const x=c.getContext('2d');x.scale(fw/250,fh/350);
   const ink=isRed(s)?'#d42a35':'#1b1b1b';
   x.fillStyle='#fff';x.beginPath();x.roundRect(0,0,250,350,12);x.fill();
