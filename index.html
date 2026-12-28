@@ -154,7 +154,8 @@ async function handle(f){
     baseData=bx.getImageData(0,0,W,H);
     const q=detect();
     quad=q||defaultQuad();
-    render();
+    if(q)render();
+    else{outURL=baseCanvas.toDataURL('image/jpeg',.92);$('out').src=outURL}
     show('result');
     if(!q)startEdit();
   }catch(err){showErr(err.message||String(err))}
@@ -215,30 +216,63 @@ function detect(){
   }
   let tot=0;for(const v of hist)tot+=v;
   const pct=p=>{let a=0;for(let v=0;v<256;v++){a+=hist[v];if(a>=tot*p)return v}return 255};
-  const Ts=[...new Set([pct(.6),pct(.75),pct(.85),pct(.92),pct(.97),130,160,190,215].filter(t=>t>=90&&t<250))];
-  const lab=new Int32Array(n),stack=new Int32Array(n),pix=new Int32Array(n);
+  const Ts=[...new Set([pct(.35),pct(.5),pct(.7),pct(.85),pct(.95),90,115,140,175,210].filter(t=>t>=60&&t<250))];
+  // edge strength: a card touching other white things (paper, a wall) is split from them along its edge
+  const G=new Uint8Array(n),Bv=new Float32Array(n);EGX=new Float32Array(n);EGY=new Float32Array(n);EW=w;
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;
+    const gx=V[i-w+1]+2*V[i+1]+V[i+w+1]-V[i-w-1]-2*V[i-1]-V[i+w-1],gy=V[i+w-1]+2*V[i+w]+V[i+w+1]-V[i-w-1]-2*V[i-w]-V[i-w+1];
+    G[i]=Math.min(255,(Math.abs(gx)+Math.abs(gy))/8);
+    Bv[i]=(V[i-w-1]+V[i-w]+V[i-w+1]+V[i-1]+V[i]+V[i+1]+V[i+w-1]+V[i+w]+V[i+w+1])/9}
+  // smoothed gradients, used to check that a candidate's sides lie on real straight edges
+  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){const i=y*w+x;
+    EGX[i]=(Bv[i-w+1]+2*Bv[i+1]+Bv[i+w+1]-Bv[i-w-1]-2*Bv[i-1]-Bv[i+w-1])/8;
+    EGY[i]=(Bv[i+w-1]+2*Bv[i+w]+Bv[i+w+1]-Bv[i-w-1]-2*Bv[i-w]-Bv[i-w+1])/8}
+  const lab=new Int32Array(n),stack=new Int32Array(n),pix=new Int32Array(n),M=new Uint8Array(n),E=new Uint8Array(n);
   let best=null;
-  for(const satMax of [.2,.35])for(const T of Ts){
-    lab.fill(0);let id=0;
-    for(let s=0;s<n;s++){
-      if(lab[s]||V[s]<T||Sa[s]>satMax)continue;
-      id++;let sp=0,cnt=0;stack[sp++]=s;lab[s]=id;let border=false;
-      while(sp){
-        const i=stack[--sp];pix[cnt++]=i;
-        const x=i%w,y=(i/w)|0;
-        if(x===0||y===0||x===w-1||y===h-1)border=true;
-        const nb=[x>0?i-1:-1,x<w-1?i+1:-1,y>0?i-w:-1,y<h-1?i+w:-1];
-        for(const j of nb)if(j>=0&&!lab[j]&&V[j]>=T&&Sa[j]<=satMax){lab[j]=id;stack[sp++]=j}
+  for(const gMax of [255,14,7])for(const satMax of [.2,.35])for(const T of Ts){
+    for(let i=0;i<n;i++)M[i]=V[i]>=T&&Sa[i]<=satMax&&G[i]<=gMax?1:0;
+    // also try an eroded mask: it breaks thin bridges to white things touching the card
+    for(const er of [0,2]){
+      let A=M;
+      if(er){A=E;A.set(M);for(let k=0;k<er;k++){const P=A.slice();
+        for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if(P[i]&&(x===0||y===0||x===w-1||y===h-1||!P[i-1]||!P[i+1]||!P[i-w]||!P[i+w]))A[i]=0}}}
+      lab.fill(0);
+      for(let s=0;s<n;s++){
+        if(lab[s]||!A[s])continue;
+        let sp=0,cnt=0;stack[sp++]=s;lab[s]=1;let border=false;
+        while(sp){
+          const i=stack[--sp];pix[cnt++]=i;
+          const x=i%w,y=(i/w)|0;
+          if(x<=er||y<=er||x>=w-1-er||y>=h-1-er)border=true;
+          if(x>0&&!lab[i-1]&&A[i-1]){lab[i-1]=1;stack[sp++]=i-1}
+          if(x<w-1&&!lab[i+1]&&A[i+1]){lab[i+1]=1;stack[sp++]=i+1}
+          if(y>0&&!lab[i-w]&&A[i-w]){lab[i-w]=1;stack[sp++]=i-w}
+          if(y<h-1&&!lab[i+w]&&A[i+w]){lab[i+w]=1;stack[sp++]=i+w}
+        }
+        if(cnt<n*.008||cnt>n*.6)continue;
+        const cand=evalComp(pix,cnt,w,h,border);
+        if(!cand)continue;
+        if(er){const mx=cand.q.reduce((a,p)=>a+p[0],0)/4,my=cand.q.reduce((a,p)=>a+p[1],0)/4;
+          cand.q=cand.q.map(([x,y])=>{const L=Math.hypot(x-mx,y-my)||1;return [x+(x-mx)/L*er*1.4,y+(y-my)/L*er*1.4]})}
+        if(window.__dbg)__dbg.push({gMax,T,satMax,er,cnt,border,score:+cand.score.toFixed(4),q:cand.q.map(p=>p.map(Math.round))});
+        if(!best||cand.score>best.score)best=cand;
       }
-      if(cnt<n*.008||cnt>n*.6)continue;
-      const cand=evalComp(pix,cnt,w,h,border);
-      if(cand&&(!best||cand.score>best.score))best=cand;
     }
   }
-  if(!best||best.score<.12)return null;
+  if(!best||best.score<.006)return null;
   return orient(best.q.map(([x,y])=>[(x+.5)/S,(y+.5)/S]));
 }
 
+let EGX=null,EGY=null,EW=0;
+/* share of points along the quad's sides that sit on a sharp edge: a card has crisp edges, a patch of light does not */
+function edgeSupport(q,w,h){
+  let on=0,all=0;
+  for(let k=0;k<4;k++){const a=q[k],b=q[(k+1)%4],L=dist(a,b)||1,nx=-(b[1]-a[1])/L,ny=(b[0]-a[0])/L;
+    for(let t=.08;t<.93;t+=.05){const px=a[0]+(b[0]-a[0])*t,py=a[1]+(b[1]-a[1])*t;all++;
+      let m=0;for(let d=-3;d<=3;d++){const xx=Math.round(px+nx*d),yy=Math.round(py+ny*d);if(xx>=0&&yy>=0&&xx<w&&yy<h){const i=yy*EW+xx;m=Math.max(m,Math.abs(EGX[i]*nx+EGY[i]*ny))}}
+      if(m>=12)on++}}
+  return all?on/all:0;
+}
 function evalComp(pix,cnt,w,h,border){
   const rmin=new Int32Array(h).fill(w),rmax=new Int32Array(h).fill(-1),cmin=new Int32Array(w).fill(h),cmax=new Int32Array(w).fill(-1);
   for(let k=0;k<cnt;k++){const i=pix[k],x=i%w,y=(i/w)|0;
@@ -258,7 +292,7 @@ function evalComp(pix,cnt,w,h,border){
   const a=(L[0]+L[2])/2,b=(L[1]+L[3])/2,ratio=Math.max(a,b)/Math.min(a,b);
   const par=Math.min(L[0],L[2])/Math.max(L[0],L[2])*Math.min(L[1],L[3])/Math.max(L[1],L[3]);
   const cxm=q.reduce((s,p)=>s+p[0],0)/4/w-.5,cym=q.reduce((s,p)=>s+p[1],0)/4/h-.5;
-  const score=Math.sqrt(cnt/(w*h))*fill**3*conv**2*Math.exp(-2.5*Math.abs(Math.log(ratio/1.4)))*par*(1-.8*Math.hypot(cxm,cym))*(border?.3:1);
+  const score=Math.sqrt(cnt/(w*h))*fill**3*conv**2*Math.exp(-2.5*Math.abs(Math.log(ratio/1.4)))*par*(1-.8*Math.hypot(cxm,cym))*(border?.3:1)*edgeSupport(q,w,h)**2;
   return {q,score};
 }
 
