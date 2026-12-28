@@ -138,7 +138,7 @@ function secretTap(cx,cy,b){
 let lp;
 $('title').addEventListener('pointerdown',()=>{lp=setTimeout(openSheet,800)});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('title').addEventListener(ev,()=>clearTimeout(lp)));
-function openSheet(){$('diag').textContent='Version 6 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
+function openSheet(){$('diag').textContent='Version 8 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
 function drawSheet(){
   $('ranks').innerHTML=RANKS.map(r=>`<b data-r="${r}" class="${r===card.r?'on':''}">${r}</b>`).join('');
   $('suits').innerHTML=SUITS.map(s=>`<b data-s="${s}" class="${(s===card.s?'on ':'')+(isRed(s)?'red':'')}">${SYM[s]}</b>`).join('');
@@ -219,7 +219,9 @@ $('back').onclick=()=>{stopEdit(false);show('home');startCam()};
 function defaultQuad(){const w=W*.3,h=w*1.4,cx=W/2,cy=H/2;return [[cx-w/2,cy-h/2],[cx+w/2,cy-h/2],[cx+w/2,cy+h/2],[cx-w/2,cy+h/2]]}
 
 /* ---------- blank card detection ---------- */
+let blob=null;
 function detect(){
+  blob=null;
   const S=Math.min(1,480/Math.max(W,H));
   const w=Math.round(W*S),h=Math.round(H*S),n=w*h;
   const c=document.createElement('canvas');c.width=w;c.height=h;
@@ -234,7 +236,7 @@ function detect(){
   const pct=p=>{let a=0;for(let v=0;v<256;v++){a+=hist[v];if(a>=tot*p)return v}return 255};
   const Ts=[...new Set([pct(.35),pct(.5),pct(.7),pct(.85),pct(.95),90,115,140,175,210].filter(t=>t>=60&&t<250))];
   // edge strength: a card touching other white things (paper, a wall) is split from them along its edge
-  const G=new Uint8Array(n),Bv=new Float32Array(n);EGX=new Float32Array(n);EGY=new Float32Array(n);EW=w;
+  EV=V;const G=new Uint8Array(n),Bv=new Float32Array(n);EGX=new Float32Array(n);EGY=new Float32Array(n);EW=w;
   for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;
     const gx=V[i-w+1]+2*V[i+1]+V[i+w+1]-V[i-w-1]-2*V[i-1]-V[i+w-1],gy=V[i+w-1]+2*V[i+w]+V[i+w+1]-V[i-w-1]-2*V[i-w]-V[i-w+1];
     G[i]=Math.min(255,(Math.abs(gx)+Math.abs(gy))/8);
@@ -244,7 +246,7 @@ function detect(){
     EGX[i]=(Bv[i-w+1]+2*Bv[i+1]+Bv[i+w+1]-Bv[i-w-1]-2*Bv[i-1]-Bv[i+w-1])/8;
     EGY[i]=(Bv[i+w-1]+2*Bv[i+w]+Bv[i+w+1]-Bv[i-w-1]-2*Bv[i-w]-Bv[i-w+1])/8}
   const lab=new Int32Array(n),stack=new Int32Array(n),pix=new Int32Array(n),M=new Uint8Array(n),E=new Uint8Array(n);
-  let best=null;
+  let best=null,bestP=null;
   for(const gMax of [255,14,7])for(const satMax of [.2,.35])for(const T of Ts){
     for(let i=0;i<n;i++)M[i]=V[i]>=T&&Sa[i]<=satMax&&G[i]<=gMax?1:0;
     // also try an eroded mask: it breaks thin bridges to white things touching the card
@@ -266,20 +268,31 @@ function detect(){
           if(y<h-1&&!lab[i+w]&&A[i+w]){lab[i+w]=1;stack[sp++]=i+w}
         }
         if(cnt<n*.008||cnt>n*.6)continue;
-        const cand=evalComp(pix,cnt,w,h,border);
+        const cand=evalComp(pix,cnt,w,h,border,er,T);
         if(!cand)continue;
         if(er){const mx=cand.q.reduce((a,p)=>a+p[0],0)/4,my=cand.q.reduce((a,p)=>a+p[1],0)/4;
           cand.q=cand.q.map(([x,y])=>{const L=Math.hypot(x-mx,y-my)||1;return [x+(x-mx)/L*er*1.4,y+(y-my)/L*er*1.4]})}
         if(window.__dbg)__dbg.push({gMax,T,satMax,er,cnt,border,score:+cand.score.toFixed(4),q:cand.q.map(p=>p.map(Math.round))});
-        if(!best||cand.score>best.score)best=cand;
+        if(!best||cand.score>best.score){best={q:cand.q,score:cand.score,pix:pix.slice(0,cnt),er}}
+        if(cand.alt&&(!bestP||cand.alt.score>bestP.score)){
+          let aq=cand.alt.q;
+          if(er){const mx=aq.reduce((a,p)=>a+p[0],0)/4,my=aq.reduce((a,p)=>a+p[1],0)/4;aq=aq.map(([x,y])=>{const L=Math.hypot(x-mx,y-my)||1;return [x+(x-mx)/L*er*1.4,y+(y-my)/L*er*1.4]})}
+          bestP={q:aq,score:cand.alt.score,pix:pix.slice(0,cnt),er}}
       }
     }
   }
+  // a rebuilt (partly hidden) card has to beat every whole-card candidate clearly
+  if(bestP&&(!best||bestP.score>best.score*2.4))best=bestP;
   if(!best||best.score<.006)return null;
+  // soft mask of the card's visible white, so the face never spills onto other cards or paper
+  const m=new Float32Array(n);for(const i of best.pix)m[i]=1;
+  for(let k=0;k<best.er+2;k++){const P=m.slice();for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(!P[i]&&(P[i-1]||P[i+1]||P[i-w]||P[i+w]))m[i]=1}}
+  const mb=new Float32Array(n);for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;mb[i]=(m[i-w-1]+m[i-w]+m[i-w+1]+m[i-1]+m[i]+m[i+1]+m[i+w-1]+m[i+w]+m[i+w+1])/9}
+  blob={m:mb,w,h,S};
   return orient(best.q.map(([x,y])=>[(x+.5)/S,(y+.5)/S]));
 }
 
-let EGX=null,EGY=null,EW=0;
+let EGX=null,EGY=null,EW=0,EV=null;
 /* share of points along the quad's sides that sit on a sharp edge: a card has crisp edges, a patch of light does not */
 function edgeSupport(q,w,h){
   let on=0,all=0;
@@ -289,7 +302,7 @@ function edgeSupport(q,w,h){
       if(m>=12)on++}}
   return all?on/all:0;
 }
-function evalComp(pix,cnt,w,h,border){
+function evalComp(pix,cnt,w,h,border,er=0,T=128){
   const rmin=new Int32Array(h).fill(w),rmax=new Int32Array(h).fill(-1),cmin=new Int32Array(w).fill(h),cmax=new Int32Array(w).fill(-1);
   for(let k=0;k<cnt;k++){const i=pix[k],x=i%w,y=(i/w)|0;
     if(x<rmin[y])rmin[y]=x;if(x>rmax[y])rmax[y]=x;if(y<cmin[x])cmin[x]=y;if(y>cmax[x])cmax[x]=y}
@@ -308,8 +321,70 @@ function evalComp(pix,cnt,w,h,border){
   const a=(L[0]+L[2])/2,b=(L[1]+L[3])/2,ratio=Math.max(a,b)/Math.min(a,b);
   const par=Math.min(L[0],L[2])/Math.max(L[0],L[2])*Math.min(L[1],L[3])/Math.max(L[1],L[3]);
   const cxm=q.reduce((s,p)=>s+p[0],0)/4/w-.5,cym=q.reduce((s,p)=>s+p[1],0)/4/h-.5;
-  const score=Math.sqrt(cnt/(w*h))*fill**3*conv**2*Math.exp(-2.5*Math.abs(Math.log(ratio/1.4)))*par*(1-.8*Math.hypot(cxm,cym))*(border?.3:1)*edgeSupport(q,w,h)**2;
-  return {q,score};
+  const center=(1-.8*Math.hypot(cxm,cym))*(border?.3:1);
+  const score=Math.sqrt(cnt/(w*h))*fill**3*conv**2*Math.exp(-2.5*Math.abs(Math.log(ratio/1.4)))*par*center*edgeSupport(q,w,h)**2;
+  let out={q,score,partial:false};
+  // part of the card hidden (fanned cards, a thumb across it): rebuild the whole card from the
+  // sides that are really visible and a playing card's 1 : 1.4 shape
+  const real=[0,1,2,3].map(k=>sideSupport(q,k,B,w,h,er,T));
+  const pq=completeCard(q,real.map(v=>v>=.55),B);
+  if(pq){
+    const rs=real.filter(v=>v>=.55),sup=rs.reduce((a,v)=>a+v,0)/rs.length;
+    const pcx=pq.reduce((s,p)=>s+p[0],0)/4/w-.5,pcy=pq.reduce((s,p)=>s+p[1],0)/4/h-.5;
+    const ps=.6*Math.sqrt(cnt/(w*h))*Math.min(1,cnt/ha)**2*sup**2*(1-.8*Math.hypot(pcx,pcy))**2*(border?.3:1);
+    out.alt={q:pq,score:ps,partial:true};
+  }
+  return out;
+}
+/* how much of side k is a real card edge: the blob's boundary lies on it and the image has a sharp edge there */
+function sideSupport(q,k,B,w,h,er=0,T=128){
+  if(!sideSupport.grid||sideSupport.B!==B){const g=new Uint8Array(w*h);for(const [x,y] of B)g[y*w+x]=1;sideSupport.grid=g;sideSupport.B=B;
+    sideSupport.c=[B.reduce((a,p)=>a+p[0],0)/B.length,B.reduce((a,p)=>a+p[1],0)/B.length]}
+  const g=sideSupport.grid,a=q[k],b=q[(k+1)%4],L=dist(a,b)||1;
+  let nx=-(b[1]-a[1])/L,ny=(b[0]-a[0])/L;
+  const c=sideSupport.c,mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;
+  if((mx-c[0])*nx+(my-c[1])*ny<0){nx=-nx;ny=-ny} // point outward
+  const R=2+er;
+  let on=0,all=0,bright=0;
+  for(let t=.1;t<.91;t+=.04){const px=a[0]+(b[0]-a[0])*t,py=a[1]+(b[1]-a[1])*t;all++;
+    let near=false,m=0;
+    for(let d=-R;d<=R;d++){const xx=Math.round(px+nx*d),yy=Math.round(py+ny*d);if(xx<0||yy<0||xx>=w||yy>=h)continue;const i=yy*w+xx;
+      if(g[i])near=true;m=Math.max(m,Math.abs(EGX[i]*nx+EGY[i]*ny))}
+    if(near&&m>=14)on++;
+    // white just outside this side: another card (or paper) lies over the blank here, so it is not the blank's own edge
+    let ob=0;for(const d of [er+3,er+5]){const xx=Math.round(px+nx*d),yy=Math.round(py+ny*d);if(xx>=0&&yy>=0&&xx<w&&yy<h&&EV[yy*w+xx]>=T)ob++}
+    if(ob===2)bright++}
+  if(bright>all*.4)return 0;
+  return all?on/all:0;
+}
+function completeCard(q,real,B){
+  const n=real.filter(Boolean).length;
+  if(n===4||n<2)return null;
+  const unit=(a,b)=>{const L=dist(a,b)||1;return [(b[0]-a[0])/L,(b[1]-a[1])/L]};
+  const ext=(c,u)=>{let m=0;for(const p of B)m=Math.max(m,(p[0]-c[0])*u[0]+(p[1]-c[1])*u[1]);return m};
+  const add=(c,u,s)=>[c[0]+u[0]*s,c[1]+u[1]*s];
+  if(n===3){
+    const m=real.indexOf(false),o=(m+2)%4,P=q[o],Q=q[(o+1)%4],d=dist(P,Q);
+    let v=[-(Q[1]-P[1])/d,(Q[0]-P[0])/d];
+    const cx=B.reduce((a,p)=>a+p[0],0)/B.length,cy=B.reduce((a,p)=>a+p[1],0)/B.length;
+    if((cx-P[0])*v[0]+(cy-P[1])*v[1]<0)v=[-v[0],-v[1]];
+    const e=ext(P,v);
+    let L=e>d/1.4*.9?d*1.4:d/1.4;
+    if(e>L*1.08)return null;
+    return [P,Q,add(Q,v,L),add(P,v,L)];
+  }
+  // two sides: they must meet at a visible corner
+  for(let k=0;k<4;k++){
+    if(!real[k]||!real[(k+1)%4])continue;
+    const c=q[(k+1)%4],u=unit(c,q[k]),v=unit(c,q[(k+2)%4]);
+    if(Math.abs(u[0]*v[0]+u[1]*v[1])>.35)return null;
+    const a=ext(c,u),b=ext(c,v);
+    const A=[Math.max(a,b/1.4)],Bo=[Math.max(b,a/1.4)];
+    let Lu,Lv;
+    if(A[0]*A[0]*1.4<=Bo[0]*Bo[0]*1.4){Lu=A[0];Lv=Lu*1.4}else{Lv=Bo[0];Lu=Lv*1.4}
+    return [c,add(c,u,Lu),add(add(c,u,Lu),v,Lv),add(c,v,Lv)];
+  }
+  return null;
 }
 
 /* Find the card's four sides as the four longest straight runs of the hull, then
@@ -531,7 +606,8 @@ function render(){
   for(let k=0;k<bw*bh;k++){if(U[k]<0)continue;const xx=x0+k%bw,y=y0+((k/bw)|0),p=(y*W+xx)*4;
     const r=src[p]/ref[0],g=src[p+1]/ref[1],b=src[p+2]/ref[2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),sat=mx?(mx-mn)/mx:0;
     // skin and nails are warmer than the blank card under the same light
-    Wt[k]=(1-sm(.1,.24,sat))*(1-sm(.05,.11,r-b))*sm(.22,.42,mx)}
+    let bm=1;if(blob){const bx=Math.min(blob.w-1,(xx*blob.S)|0),by=Math.min(blob.h-1,(y*blob.S)|0);bm=blob.m[by*blob.w+bx]}
+    Wt[k]=(1-sm(.1,.24,sat))*(1-sm(.05,.11,r-b))*sm(.22,.42,mx)*bm}
   const Wb=new Float32Array(bw*bh);
   for(let y=0;y<bh;y++)for(let xx=0;xx<bw;xx++){let s=0,c=0;
     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,x2=xx+dx;if(yy<0||x2<0||yy>=bh||x2>=bw)continue;s+=Wt[yy*bw+x2];c++}
@@ -559,7 +635,7 @@ let editing=false,handles=[];
 $('editBtn').onclick=()=>editing?stopEdit(true):startEdit();
 function imgRect(){const b=$('out').getBoundingClientRect(),s=Math.min(b.width/W,b.height/H);return {x:b.left+(b.width-W*s)/2,y:b.top+(b.height-H*s)/2,s}}
 function startEdit(){
-  editing=true;$('editBtn').textContent='Done';$('edit').classList.remove('hidden');$('tip').classList.remove('hidden');$('hint').classList.add('hidden');
+  editing=true;blob=null;$('editBtn').textContent='Done';$('edit').classList.remove('hidden');$('tip').classList.remove('hidden');$('hint').classList.add('hidden');
   handles=quad.map((p,i)=>{const h=document.createElement('div');h.className='h';document.body.appendChild(h);
     h.addEventListener('pointerdown',e=>{h.setPointerCapture(e.pointerId);h.dragging=true});
     h.addEventListener('pointermove',e=>{if(!h.dragging)return;const r=imgRect();quad[i]=[Math.max(0,Math.min(W,(e.clientX-r.x)/r.s)),Math.max(0,Math.min(H,(e.clientY-r.y)/r.s))];place()});
