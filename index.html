@@ -161,7 +161,7 @@ async function handle(f){
   }catch(err){showErr(err.message||String(err))}
   busy(false);
 }
-window.__test={handle,detect:()=>detect(),getQuad:()=>quad,setCard:c=>{card=c}};
+window.__test={face:(c,w,h)=>drawFace(c,w,h),handle,detect:()=>detect(),getQuad:()=>quad,setCard:c=>{card=c}};
 
 function show(id){for(const s of ['home','result'])$(s).classList.toggle('hidden',s!==id)}
 
@@ -395,42 +395,51 @@ function orient(q){
 }
 
 /* ---------- card face (original art) ---------- */
+/* suit shapes in a box one unit wide, about 1.15 tall, centred on 0,0 */
 function suitPath(x,s){
   x.beginPath();
-  if(s==='D'){x.moveTo(0,-.5);x.lineTo(.37,0);x.lineTo(0,.5);x.lineTo(-.37,0);x.closePath()}
-  else if(s==='H'){x.moveTo(0,.45);x.bezierCurveTo(-.15,.25,-.5,.05,-.5,-.18);x.bezierCurveTo(-.5,-.44,-.14,-.5,0,-.25);x.bezierCurveTo(.14,-.5,.5,-.44,.5,-.18);x.bezierCurveTo(.5,.05,.15,.25,0,.45);x.closePath()}
-  else if(s==='S'){x.moveTo(0,-.5);x.bezierCurveTo(.15,-.3,.5,-.12,.5,.1);x.bezierCurveTo(.5,.33,.2,.38,.05,.22);x.lineTo(.14,.5);x.lineTo(-.14,.5);x.lineTo(-.05,.22);x.bezierCurveTo(-.2,.38,-.5,.33,-.5,.1);x.bezierCurveTo(-.5,-.12,-.15,-.3,0,-.5);x.closePath()}
-  else{for(const [a,b] of [[0,-.24],[-.25,.06],[.25,.06]]){x.moveTo(a+.21,b);x.arc(a,b,.21,0,Math.PI*2)}
-    x.moveTo(-.06,0);x.lineTo(.06,0);x.lineTo(.16,.5);x.lineTo(-.16,.5);x.closePath();x.moveTo(.1,0);x.arc(0,0,.1,0,Math.PI*2)}
+  if(s==='D'){x.moveTo(0,-.6);x.quadraticCurveTo(.22,-.25,.42,0);x.quadraticCurveTo(.22,.25,0,.6);x.quadraticCurveTo(-.22,.25,-.42,0);x.quadraticCurveTo(-.22,-.25,0,-.6)}
+  else if(s==='H'){x.moveTo(0,.58);x.bezierCurveTo(-.1,.36,-.5,.12,-.5,-.2);x.bezierCurveTo(-.5,-.44,-.34,-.56,-.24,-.56);x.bezierCurveTo(-.1,-.56,-.02,-.46,0,-.34);
+    x.bezierCurveTo(.02,-.46,.1,-.56,.24,-.56);x.bezierCurveTo(.34,-.56,.5,-.44,.5,-.2);x.bezierCurveTo(.5,.12,.1,.36,0,.58)}
+  else if(s==='S'){x.moveTo(0,-.6);x.bezierCurveTo(-.1,-.38,-.5,-.14,-.5,.16);x.bezierCurveTo(-.5,.38,-.32,.46,-.22,.46);x.bezierCurveTo(-.12,.46,-.05,.4,-.03,.32);
+    x.quadraticCurveTo(-.05,.5,-.16,.6);x.lineTo(.16,.6);x.quadraticCurveTo(.05,.5,.03,.32);
+    x.bezierCurveTo(.05,.4,.12,.46,.22,.46);x.bezierCurveTo(.32,.46,.5,.38,.5,.16);x.bezierCurveTo(.5,-.14,.1,-.38,0,-.6)}
+  else{for(const [a,b,rr] of [[0,-.3,.24],[-.26,.1,.24],[.26,.1,.24]]){x.moveTo(a+rr,b);x.arc(a,b,rr,0,Math.PI*2)}
+    x.moveTo(0,-.05);x.lineTo(.1,.1);x.lineTo(0,.25);x.lineTo(-.1,.1);x.closePath();
+    x.moveTo(-.04,.1);x.quadraticCurveTo(-.04,.48,-.16,.6);x.lineTo(.16,.6);x.quadraticCurveTo(.04,.48,.04,.1);x.closePath()}
   x.fill();
 }
 function pip(x,s,px,py,size,flip){x.save();x.translate(px,py);if(flip)x.rotate(Math.PI);x.scale(size,size);suitPath(x,s);x.restore()}
+/* standard pip positions as fractions of the card's width and height */
+const CL=.264,CM=.5,CR=.736,RT=.184,RB=.816;
 const LAYOUT={
-  '2':[[.5,.2],[.5,.8]],'3':[[.5,.2],[.5,.5],[.5,.8]],
-  '4':[[.3,.2],[.7,.2],[.3,.8],[.7,.8]],
-  '5':[[.3,.2],[.7,.2],[.3,.8],[.7,.8],[.5,.5]],
-  '6':[[.3,.2],[.7,.2],[.3,.5],[.7,.5],[.3,.8],[.7,.8]],
-  '7':[[.3,.2],[.7,.2],[.3,.5],[.7,.5],[.3,.8],[.7,.8],[.5,.35]],
-  '8':[[.3,.2],[.7,.2],[.3,.5],[.7,.5],[.3,.8],[.7,.8],[.5,.35],[.5,.65]],
-  '9':[[.3,.2],[.7,.2],[.3,.4],[.7,.4],[.3,.6],[.7,.6],[.3,.8],[.7,.8],[.5,.5]],
-  '10':[[.3,.2],[.7,.2],[.3,.4],[.7,.4],[.3,.6],[.7,.6],[.3,.8],[.7,.8],[.5,.3],[.5,.7]]};
+  '2':[[CM,RT],[CM,RB]],'3':[[CM,RT],[CM,.5],[CM,RB]],
+  '4':[[CL,RT],[CR,RT],[CL,RB],[CR,RB]],
+  '5':[[CL,RT],[CR,RT],[CL,RB],[CR,RB],[CM,.5]],
+  '6':[[CL,RT],[CR,RT],[CL,.5],[CR,.5],[CL,RB],[CR,RB]],
+  '7':[[CL,RT],[CR,RT],[CL,.5],[CR,.5],[CL,RB],[CR,RB],[CM,.342]],
+  '8':[[CL,RT],[CR,RT],[CL,.5],[CR,.5],[CL,RB],[CR,RB],[CM,.342],[CM,.658]],
+  '9':[[CL,RT],[CR,RT],[CL,.395],[CR,.395],[CL,.605],[CR,.605],[CL,RB],[CR,RB],[CM,.5]],
+  '10':[[CL,RT],[CR,RT],[CL,.395],[CR,.395],[CL,.605],[CR,.605],[CL,RB],[CR,RB],[CM,.29],[CM,.71]]};
 function drawFace({r,s},fw,fh){
   const c=document.createElement('canvas');c.width=fw;c.height=fh;
   const x=c.getContext('2d');x.scale(fw/250,fh/350);
-  const ink=isRed(s)?'#c4152b':'#161616';
-  x.fillStyle='#fff';x.beginPath();x.roundRect(0,0,250,350,13);x.fill();
+  const ink=isRed(s)?'#d42a35':'#1b1b1b';
+  x.fillStyle='#fff';x.beginPath();x.roundRect(0,0,250,350,12);x.fill();
   x.fillStyle=ink;x.strokeStyle=ink;
   const corner=()=>{
+    // light, narrow serif index like a standard poker deck
     x.textAlign='center';x.textBaseline='alphabetic';
-    x.font=`700 ${r==='10'?32:38}px Georgia,"Times New Roman",serif`;
-    if(r==='10'){x.save();x.translate(24,44);x.scale(.78,1);x.fillText('10',0,0);x.restore()}else x.fillText(r,24,44);
-    pip(x,s,24,64,24,false);
+    x.font='400 50px "Times New Roman",Times,"Liberation Serif",serif';
+    x.save();x.translate(23,51);x.scale(r==='10'?.52:.72,1);
+    if(r==='10'){x.fillText('1',-14,0);x.fillText('0',13,0)}else x.fillText(r,0,0);
+    x.restore();
+    pip(x,s,23,70,21,false);
   };
   corner();x.save();x.translate(250,350);x.rotate(Math.PI);corner();x.restore();
-  if(r==='A'){pip(x,s,125,175,s==='S'?120:96,false);return c}
+  if(r==='A'){pip(x,s,125,175,s==='S'?92:78,false);return c}
   if(LAYOUT[r]){
-    const big=r==='10'||r==='9',sz=big?38:48;
-    for(let [px,py] of LAYOUT[r]){if(big&&px!==.5)px=px<.5?.2:.8;pip(x,s,50+px*150,40+py*270,sz,py>.5)}
+    for(const [px,py] of LAYOUT[r])pip(x,s,px*250,py*350,52,py>.5);
     return c;
   }
   // court cards: original framed design, mirrored top and bottom
@@ -496,7 +505,8 @@ function render(){
   const Wt=new Float32Array(bw*bh);
   for(let k=0;k<bw*bh;k++){if(U[k]<0)continue;const xx=x0+k%bw,y=y0+((k/bw)|0),p=(y*W+xx)*4;
     const r=src[p]/ref[0],g=src[p+1]/ref[1],b=src[p+2]/ref[2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),sat=mx?(mx-mn)/mx:0;
-    Wt[k]=(1-sm(.1,.24,sat))*sm(.22,.42,mx)}
+    // skin and nails are warmer than the blank card under the same light
+    Wt[k]=(1-sm(.1,.24,sat))*(1-sm(.05,.11,r-b))*sm(.22,.42,mx)}
   const Wb=new Float32Array(bw*bh);
   for(let y=0;y<bh;y++)for(let xx=0;xx<bw;xx++){let s=0,c=0;
     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,x2=xx+dx;if(yy<0||x2<0||yy>=bh||x2>=bw)continue;s+=Wt[yy*bw+x2];c++}
@@ -509,7 +519,7 @@ function render(){
     const a=fa*Wb[k];if(a<=0)continue;
     const xx=x0+k%bw,y=y0+((k/bw)|0),p=(y*W+xx)*4;
     for(let ch=0;ch<3;ch++){
-      const f=(fd[s0+ch]*w00+fd[s1+ch]*w01+fd[s2+ch]*w10+fd[s3+ch]*w11)/(fa*255||1);
+      const f=(fd[s0+ch]*fd[s0+3]*w00+fd[s1+ch]*fd[s1+3]*w01+fd[s2+ch]*fd[s2+3]*w10+fd[s3+ch]*fd[s3+3]*w11)/(fa*65025||1);
       o[p+ch]=src[p+ch]*(1-a)+src[p+ch]*f*a;
     }
   }
