@@ -138,7 +138,7 @@ function secretTap(cx,cy,b){
 let lp;
 $('title').addEventListener('pointerdown',()=>{lp=setTimeout(openSheet,800)});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('title').addEventListener(ev,()=>clearTimeout(lp)));
-function openSheet(){$('diag').textContent='Version 8 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
+function openSheet(){$('diag').textContent='Version 9 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
 function drawSheet(){
   $('ranks').innerHTML=RANKS.map(r=>`<b data-r="${r}" class="${r===card.r?'on':''}">${r}</b>`).join('');
   $('suits').innerHTML=SUITS.map(s=>`<b data-s="${s}" class="${(s===card.s?'on ':'')+(isRed(s)?'red':'')}">${SYM[s]}</b>`).join('');
@@ -155,8 +155,10 @@ for(const id of ['cam','lib'])$(id).addEventListener('change',e=>{const f=e.targ
 
 function loadImg(f){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('That photo could not be opened.'));i.src=URL.createObjectURL(f)})}
 
+let srcURL=null;
 async function handle(f){
   busy(true);
+  if(f instanceof Blob){if(srcURL)URL.revokeObjectURL(srcURL);srcURL=URL.createObjectURL(f)}
   await new Promise(r=>setTimeout(r,30));
   try{
     const img=f instanceof Blob?await loadImg(f):f;
@@ -204,6 +206,7 @@ $('snap').onclick=async()=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCam();else if(!$('home').classList.contains('hidden'))startCam()});
 startCam();
 $('saveBtn').onclick=async()=>{
+  if($('saveBtn').dataset.skip){delete $('saveBtn').dataset.skip;return}
   // name it like a phone camera does, from the local date and time, so every save is a new file
   const t=new Date(),z=v=>String(v).padStart(2,'0');
   const name=`IMG_${t.getFullYear()}${z(t.getMonth()+1)}${z(t.getDate())}_${z(t.getHours())}${z(t.getMinutes())}${z(t.getSeconds())}.jpg`;
@@ -214,6 +217,9 @@ $('saveBtn').onclick=async()=>{
   }catch(e){if(e&&e.name==='AbortError')return}
   const a=document.createElement('a');a.href=outURL;a.download=name;document.body.appendChild(a);a.click();a.remove();
 };
+{let ht=0;const sb=$('saveBtn');
+ sb.addEventListener('pointerdown',()=>{ht=setTimeout(()=>{ht=-1;if(!srcURL)return;const a=document.createElement('a');a.href=srcURL;a.download='PLAIN_'+Date.now()+'.jpg';document.body.appendChild(a);a.click();a.remove();sb.textContent='Plain saved';setTimeout(()=>sb.textContent='Save',1500)},700)});
+ sb.addEventListener('pointerup',e=>{if(ht===-1){e.preventDefault();ht=0;sb.dataset.skip=1}else clearTimeout(ht)});}
 $('back').onclick=()=>{stopEdit(false);show('home');startCam()};
 
 function defaultQuad(){const w=W*.3,h=w*1.4,cx=W/2,cy=H/2;return [[cx-w/2,cy-h/2],[cx+w/2,cy-h/2],[cx+w/2,cy+h/2],[cx-w/2,cy+h/2]]}
@@ -245,6 +251,10 @@ function detect(){
   for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){const i=y*w+x;
     EGX[i]=(Bv[i-w+1]+2*Bv[i+1]+Bv[i+w+1]-Bv[i-w-1]-2*Bv[i-1]-Bv[i+w-1])/8;
     EGY[i]=(Bv[i+w-1]+2*Bv[i+w]+Bv[i+w+1]-Bv[i-w-1]-2*Bv[i-w]-Bv[i-w+1])/8}
+  const LD=lineDetect(d,w,h);window.__LD=LD;
+  const LDok=LD&&LD.flat>=.7&&LD.smin>=.3&&LD.score>=.02;
+  // all four sides found: that is the card. Three sides only: let the blob search try first (fans)
+  if(LDok&&LD.miss<0)return orient(LD.q.map(([x,y])=>[(x+.5)/S,(y+.5)/S]));
   const lab=new Int32Array(n),stack=new Int32Array(n),pix=new Int32Array(n),M=new Uint8Array(n),E=new Uint8Array(n);
   let best=null,bestP=null;
   for(const gMax of [255,14,7])for(const satMax of [.2,.35])for(const T of Ts){
@@ -273,25 +283,153 @@ function detect(){
         if(er){const mx=cand.q.reduce((a,p)=>a+p[0],0)/4,my=cand.q.reduce((a,p)=>a+p[1],0)/4;
           cand.q=cand.q.map(([x,y])=>{const L=Math.hypot(x-mx,y-my)||1;return [x+(x-mx)/L*er*1.4,y+(y-my)/L*er*1.4]})}
         if(window.__dbg)__dbg.push({gMax,T,satMax,er,cnt,border,score:+cand.score.toFixed(4),q:cand.q.map(p=>p.map(Math.round))});
-        if(!best||cand.score>best.score){best={q:cand.q,score:cand.score,pix:pix.slice(0,cnt),er}}
+        if(!best||cand.score>best.score){best={q:cand.q,score:cand.score,pix:pix.slice(0,cnt),er,nReal:cand.nReal,ratio:cand.ratio}}
         if(cand.alt&&(!bestP||cand.alt.score>bestP.score)){
           let aq=cand.alt.q;
           if(er){const mx=aq.reduce((a,p)=>a+p[0],0)/4,my=aq.reduce((a,p)=>a+p[1],0)/4;aq=aq.map(([x,y])=>{const L=Math.hypot(x-mx,y-my)||1;return [x+(x-mx)/L*er*1.4,y+(y-my)/L*er*1.4]})}
-          bestP={q:aq,score:cand.alt.score,pix:pix.slice(0,cnt),er}}
+          bestP={q:aq,score:cand.alt.score,pix:pix.slice(0,cnt),er,partial:true,cuts:cand.alt.cuts}}
       }
     }
   }
   // a rebuilt (partly hidden) card has to beat every whole-card candidate clearly
-  if(bestP&&(!best||bestP.score>best.score*2.4))best=bestP;
+  // ...and only when the best whole card really has a side missing: a card whose four
+  // sides all show, with a card's shape, is never rebuilt (that turned cards a quarter)
+  const wholeOK=best&&best.nReal===4&&best.ratio>1.22&&best.ratio<1.62;
+  if(bestP&&!wholeOK&&(!best||bestP.score>best.score*2.4))best=bestP;
+  if(LDok&&(!best||!best.partial&&best.score<.03))return orient(LD.q.map(([x,y])=>[(x+.5)/S,(y+.5)/S]));
   if(!best||best.score<.006)return null;
   // soft mask of the card's visible white, so the face never spills onto other cards or paper
   const m=new Float32Array(n);for(const i of best.pix)m[i]=1;
   for(let k=0;k<best.er+2;k++){const P=m.slice();for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(!P[i]&&(P[i-1]||P[i+1]||P[i-w]||P[i+w]))m[i]=1}}
   const mb=new Float32Array(n);for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;mb[i]=(m[i-w-1]+m[i-w]+m[i-w+1]+m[i-1]+m[i]+m[i+1]+m[i+w-1]+m[i+w]+m[i+w+1])/9}
-  blob={m:mb,w,h,S};
+  // limit painting to the visible white only for a rebuilt card; a whole card gets the full face
+  blob=null;
+  if(best.partial){
+    // cut cleanly along the covering card's edge (a straight line), not along the ragged white
+    let cx0=0,cy0=0;for(const i of best.pix){cx0+=i%w;cy0+=(i/w)|0}cx0/=best.pix.length;cy0/=best.pix.length; // the visible part's centre
+    const cuts=(best.cuts||[]).map(([a,b])=>{const L=dist(a,b)||1;let nx=-(b[1]-a[1])/L,ny=(b[0]-a[0])/L;
+      const r=a[0]*nx+a[1]*ny;if(cx0*nx+cy0*ny>r){nx=-nx;ny=-ny;return {nx,ny,r:-r}}return {nx,ny,r}});
+    blob={m:mb,w,h,S,cuts};
+  }
   return orient(best.q.map(([x,y])=>[(x+.5)/S,(y+.5)/S]));
 }
 
+/* Find the card by its straight sides, whatever the brightness: edges in colour, straight lines
+   through them, then every four-sided shape those lines make is scored on a card's shape, how
+   much of each side is a real edge, and how even and plain the inside is (shading allowed). */
+function lineDetect(d,w,h){
+  const n=w*h,R=new Float32Array(n),Gc=new Float32Array(n),Bc=new Float32Array(n);
+  for(let i=0,p=0;i<n;i++,p+=4){R[i]=d[p];Gc[i]=d[p+1];Bc[i]=d[p+2]}
+  const blur=a=>{const t=new Float32Array(n),o=new Float32Array(n),k=[1,4,6,4,1];
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){let s=0,ws=0;for(let j=-2;j<=2;j++){const xx=x+j;if(xx<0||xx>=w)continue;s+=a[y*w+xx]*k[j+2];ws+=k[j+2]}t[y*w+x]=s/ws}
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){let s=0,ws=0;for(let j=-2;j<=2;j++){const yy=y+j;if(yy<0||yy>=h)continue;s+=t[yy*w+x]*k[j+2];ws+=k[j+2]}o[y*w+x]=s/ws}return o};
+  const C=[blur(R),blur(Gc),blur(Bc)];
+  const mag=new Float32Array(n),gxA=new Float32Array(n),gyA=new Float32Array(n);
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;let bm=-1,bx=0,by=0;
+    for(const a of C){const gx=(a[i-w+1]+2*a[i+1]+a[i+w+1]-a[i-w-1]-2*a[i-1]-a[i+w-1])/8,gy=(a[i+w-1]+2*a[i+w]+a[i+w+1]-a[i-w-1]-2*a[i-w]-a[i-w+1])/8,m=gx*gx+gy*gy;
+      if(m>bm){bm=m;bx=gx;by=gy}}
+    mag[i]=Math.sqrt(bm);gxA[i]=bx;gyA[i]=by}
+  // thin edges (non-maximum suppression) with an adaptive threshold
+  const sorted=Float32Array.from(mag).sort(),hi=Math.max(5,sorted[Math.floor(n*.9)]*.8);
+  const edge=new Uint8Array(n);
+  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){const i=y*w+x,m=mag[i];if(m<hi)continue;
+    const ux=gxA[i]/m,uy=gyA[i]/m,dx=Math.round(ux),dy=Math.round(uy);
+    if(m>=mag[i+dy*w+dx]&&m>=mag[i-dy*w-dx])edge[i]=1}
+  // Hough transform, each edge point voting only near its own gradient direction
+  const NT=180,diag=Math.ceil(Math.hypot(w,h)),NR=2*diag+1,acc=new Float32Array(NT*NR);
+  const cs=new Float32Array(NT),sn=new Float32Array(NT);for(let t=0;t<NT;t++){cs[t]=Math.cos(t*Math.PI/NT);sn[t]=Math.sin(t*Math.PI/NT)}
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if(!edge[i])continue;
+    let a=Math.atan2(gyA[i],gxA[i]);if(a<0)a+=Math.PI;const t0=Math.round(a/Math.PI*NT);
+    for(let dt=-6;dt<=6;dt++){const t=((t0+dt)%NT+NT)%NT,r=Math.round(x*cs[t]+y*sn[t])+diag;acc[t*NR+r]+=1}}
+  const peaks=[];
+  for(let t=0;t<NT;t++)for(let r=1;r<NR-1;r++){const v=acc[t*NR+r];if(v<Math.max(14,Math.min(w,h)*.06))continue;
+    let ok=true;for(let dt=-3;dt<=3&&ok;dt++)for(let dr=-4;dr<=4;dr++){if(!dt&&!dr)continue;const tt=((t+dt)%NT+NT)%NT,rr=(t+dt<0||t+dt>=NT)?NR-1-(r+dr):r+dr;if(rr<0||rr>=NR)continue;const u=acc[tt*NR+rr];if(u>v||(u===v&&(dt<0||(dt===0&&dr<0)))){ok=false;break}}
+    if(ok)peaks.push({t,r:r-diag,v})}
+  peaks.sort((a,b)=>b.v-a.v);
+  const Ls=peaks.slice(0,48).map(p=>({th:p.t*Math.PI/NT,c:cs[p.t],s:sn[p.t],r:p.r}));
+  const inter=(a,b)=>{const det=a.c*b.s-a.s*b.c;if(Math.abs(det)<1e-6)return null;return [(a.r*b.s-a.s*b.r)/det,(a.c*b.r-a.r*b.c)/det]};
+  const adiff=(a,b)=>{let d=Math.abs(a-b)%Math.PI;return Math.min(d,Math.PI-d)};
+  const pairs=[];
+  for(let i=0;i<Ls.length;i++)for(let j=i+1;j<Ls.length;j++){
+    if(adiff(Ls[i].th,Ls[j].th)>.35)continue;
+    // distance between the lines, measured at the image centre
+    const a=Ls[i],b=Ls[j],cx=w/2,cy=h/2,da=cx*a.c+cy*a.s-a.r,db=cx*b.c+cy*b.s-b.r*((a.c*b.c+a.s*b.s)<0?1:1);
+    const sameSide=(a.c*b.c+a.s*b.s)>0,sep=Math.abs(sameSide?da-(cx*b.c+cy*b.s-b.r):da+(cx*b.c+cy*b.s-b.r));
+    if(sep<Math.min(w,h)*.1)continue;
+    pairs.push([a,b,(a.th+(adiff(a.th,b.th)===Math.abs(a.th-b.th)?b.th:b.th+(b.th<a.th?Math.PI:-Math.PI)))/2])}
+  const sampleOK=(x,y)=>x>=1&&y>=1&&x<w-1&&y<h-1;
+  // share of a side that sits on an edge running the same way
+  const support=(a,b)=>{const L=dist(a,b)||1,nx=-(b[1]-a[1])/L,ny=(b[0]-a[0])/L;let on=0,all=0;
+    for(let t=.12;t<=.88;t+=1.5/L){const px=a[0]+(b[0]-a[0])*t,py=a[1]+(b[1]-a[1])*t;
+      if(!sampleOK(px,py))continue;all++;
+      for(let dd=-2;dd<=2;dd++){const xx=Math.round(px+nx*dd),yy=Math.round(py+ny*dd);if(!sampleOK(xx,yy))continue;const i=yy*w+xx;
+        if(edge[i]&&Math.abs(gxA[i]*nx+gyA[i]*ny)>.85*mag[i]){on++;break}}}
+    if(all<=4)return 0;
+    // the two sides of a card's edge differ (card against background); a printed line has paper on both sides
+    const df=[];for(let t=.15;t<=.85;t+=.05){const px=a[0]+(b[0]-a[0])*t,py=a[1]+(b[1]-a[1])*t;
+      const x1=Math.round(px+nx*4),y1=Math.round(py+ny*4),x2=Math.round(px-nx*4),y2=Math.round(py-ny*4);
+      if(!sampleOK(x1,y1)||!sampleOK(x2,y2))continue;const i1=y1*w+x1,i2=y2*w+x2;
+      df.push(Math.abs(C[0][i1]-C[0][i2])+Math.abs(C[1][i1]-C[1][i2])+Math.abs(C[2][i1]-C[2][i2]))}
+    df.sort((x,y)=>x-y);const dm=df.length?df[df.length>>1]:0;
+    return on/all*Math.min(1,dm/30)};
+  window.__LDinfo={hi,edges:edge.reduce((a,b)=>a+b,0),lines:Ls.map(l=>[Math.round(l.th*180/Math.PI),l.r]),pairs:pairs.length,w,h};
+  let best=null;const seen=new Set();const cands=[];
+  for(let i=0;i<pairs.length;i++)for(let j=i+1;j<pairs.length;j++){
+    const P=pairs[i],Q=pairs[j],ang=adiff(P[2],Q[2]);if(ang<1.0)continue;
+    const L4=[P[0],Q[0],P[1],Q[1]];
+    const key=L4.map(l=>Ls.indexOf(l)).sort((a,b)=>a-b).join();if(seen.has(key))continue;seen.add(key);
+    cands.push({q:[inter(P[0],Q[0]),inter(Q[0],P[1]),inter(P[1],Q[1]),inter(Q[1],P[0])],miss:-1})}
+  // three sides seen (the fourth hidden or too faint): close the card with its 1 : 1.4 shape
+  for(const P of pairs)for(const l of Ls){
+    if(l===P[0]||l===P[1]||adiff(P[2],l.th)<1.0)continue;
+    const a=inter(P[0],l),b=inter(P[1],l);if(!a||!b)continue;const wd=dist(a,b);
+    const dirOf=L=>[-L.s,L.c];let u=dirOf(P[0]),v=dirOf(P[1]);if(u[0]*v[0]+u[1]*v[1]<0)v=[-v[0],-v[1]];
+    for(const sg of [1,-1])for(const k of [1.4,1/1.4]){const Lg=wd*k;
+      cands.push({q:[a,b,[b[0]+v[0]*sg*Lg,b[1]+v[1]*sg*Lg],[a[0]+u[0]*sg*Lg,a[1]+u[1]*sg*Lg]],miss:2})}}
+  for(const cd of cands){const q=cd.q;
+    if(q.some(p=>!p||p[0]<-w*.08||p[1]<-h*.08||p[0]>w*1.08||p[1]>h*1.08))continue;
+    const ar=polyArea(q)/(w*h);if(ar<.025||ar>.7)continue;
+    const S=[0,1,2,3].map(k=>dist(q[k],q[(k+1)%4]));
+    if(Math.min(...S)<Math.min(w,h)*.08)continue;
+    const A=(S[0]+S[2])/2,B=(S[1]+S[3])/2,ratio=Math.max(A,B)/Math.min(A,B);
+    if(ratio<1.12||ratio>1.85)continue;
+    const par=Math.min(S[0],S[2])/Math.max(S[0],S[2])*Math.min(S[1],S[3])/Math.max(S[1],S[3]);if(par<.55)continue;
+    const sup=[0,1,2,3].map(k=>support(q[k],q[(k+1)%4]));
+    const sr=cd.miss<0?sup:sup.filter((v,k)=>k!==cd.miss);
+    const sm=sr.reduce((a,b)=>a+b,0)/sr.length,smin=Math.min(...sr);if(sm<.35||smin<.12)continue;
+    const closed=cd.miss<0?1:.6+.4*sup[cd.miss];
+    // inside: luminance should follow a smooth plane (shading allowed), colour should be even and plain
+    const pts=[];for(let v=.1;v<.91;v+=.08)for(let u=.1;u<.91;u+=.08){
+      const x=(1-v)*((1-u)*q[0][0]+u*q[1][0])+v*((1-u)*q[3][0]+u*q[2][0]),y=(1-v)*((1-u)*q[0][1]+u*q[1][1])+v*((1-u)*q[3][1]+u*q[2][1]);
+      const xi=Math.round(x),yi=Math.round(y);if(!sampleOK(xi,yi))continue;const k=yi*w+xi,r=C[0][k],g=C[1][k],b=C[2][k];
+      pts.push([u,v,(r+g+b)/3,r-g,b-g,mag[k]])}
+    if(pts.length<40)continue;
+    let fit=planeFit(pts),inl=0;const med=a=>a.slice().sort((x,y)=>x-y)[a.length>>1];
+    const m1=med(pts.map(p=>p[3])),m2=med(pts.map(p=>p[4]));
+    for(const p of pts){const res=p[2]-(fit[0]+fit[1]*p[0]+fit[2]*p[1]);if(Math.abs(res)<12&&Math.abs(p[3]-m1)<10&&Math.abs(p[4]-m2)<10&&p[5]<hi)inl++}
+    // a closed side must not cut through more of the same plain surface: then the card goes on
+    let cont=1;if(cd.miss>=0){const A=q[cd.miss],Bq=q[(cd.miss+1)%4],Cq=q[(cd.miss+2)%4],Dq=q[(cd.miss+3)%4];let mt=0,al=0;
+      const ox=((A[0]+Bq[0])-(Cq[0]+Dq[0]))/2,oy=((A[1]+Bq[1])-(Cq[1]+Dq[1]))/2;
+      for(const dep of [.06,.12,.2])for(let t=.15;t<=.85;t+=.07){const x=Math.round(A[0]+(Bq[0]-A[0])*t+ox*dep),y=Math.round(A[1]+(Bq[1]-A[1])*t+oy*dep);
+        if(!sampleOK(x,y))continue;al++;const k=y*w+x,r=C[0][k],g=C[1][k],bb=C[2][k],uu=cd.miss===0?t:cd.miss===2?1-t:cd.miss===1?1:0;
+        const vv=cd.miss===0?0:cd.miss===2?1:cd.miss===1?t:1-t,res=(r+g+bb)/3-(fit[0]+fit[1]*uu+fit[2]*vv);
+        if(Math.abs(res)<14&&Math.abs(r-g-m1)<12&&Math.abs(bb-g-m2)<12)mt++}
+      if(al&&mt/al>.5)cont=.25}
+    const flat=inl/pts.length,Lm=med(pts.map(p=>p[2])),chroma=Math.hypot(m1,m2)/Math.max(Lm,20);
+    if(flat<.5)continue;
+    const cxm=q.reduce((s,p)=>s+p[0],0)/4/w-.5,cym=q.reduce((s,p)=>s+p[1],0)/4/h-.5;
+    const score=Math.sqrt(ar)*sm*sm*Math.sqrt(smin)*flat**3*Math.exp(-2.5*Math.abs(Math.log(ratio/1.4)))*par*(1-.8*Math.hypot(cxm,cym))*Math.exp(-3*Math.max(0,chroma-.12))*closed*cont*Math.min(1,Math.max(0,(Lm-45)/50));
+    if(window.__dbgL)__dbgL.push({score:+score.toFixed(4),flat:+flat.toFixed(2),sup:sup.map(v=>+v.toFixed(2)),ratio:+ratio.toFixed(2),q:q.map(p=>p.map(Math.round))});
+    if(!best||score>best.score)best={q,score,flat,sm,smin,miss:cd.miss}}
+  return best;
+}
+function planeFit(P){ // least squares z = a + b u + c v
+  let s=[0,0,0,0,0,0,0,0,0],N=P.length;let su=0,sv=0,suu=0,svv=0,suv=0,sz=0,suz=0,svz=0;
+  for(const p of P){su+=p[0];sv+=p[1];suu+=p[0]*p[0];svv+=p[1]*p[1];suv+=p[0]*p[1];sz+=p[2];suz+=p[0]*p[2];svz+=p[1]*p[2]}
+  const M=[[N,su,sv],[su,suu,suv],[sv,suv,svv]],z=[sz,suz,svz];
+  const det3=m=>m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1])-m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])+m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);
+  const D=det3(M)||1;return [0,1,2].map(c=>det3(M.map((r,i)=>r.map((v,j)=>j===c?z[i]:v)))/D);
+}
 let EGX=null,EGY=null,EW=0,EV=null;
 /* share of points along the quad's sides that sit on a sharp edge: a card has crisp edges, a patch of light does not */
 function edgeSupport(q,w,h){
@@ -323,16 +461,17 @@ function evalComp(pix,cnt,w,h,border,er=0,T=128){
   const cxm=q.reduce((s,p)=>s+p[0],0)/4/w-.5,cym=q.reduce((s,p)=>s+p[1],0)/4/h-.5;
   const center=(1-.8*Math.hypot(cxm,cym))*(border?.3:1);
   const score=Math.sqrt(cnt/(w*h))*fill**3*conv**2*Math.exp(-2.5*Math.abs(Math.log(ratio/1.4)))*par*center*edgeSupport(q,w,h)**2;
-  let out={q,score,partial:false};
+  let out={q,score,partial:false,ratio};
   // part of the card hidden (fanned cards, a thumb across it): rebuild the whole card from the
   // sides that are really visible and a playing card's 1 : 1.4 shape
   const real=[0,1,2,3].map(k=>sideSupport(q,k,B,w,h,er,T));
+  out.nReal=real.filter(v=>v>=.55).length;
   const pq=completeCard(q,real.map(v=>v>=.55),B);
   if(pq){
     const rs=real.filter(v=>v>=.55),sup=rs.reduce((a,v)=>a+v,0)/rs.length;
     const pcx=pq.reduce((s,p)=>s+p[0],0)/4/w-.5,pcy=pq.reduce((s,p)=>s+p[1],0)/4/h-.5;
     const ps=.6*Math.sqrt(cnt/(w*h))*Math.min(1,cnt/ha)**2*sup**2*(1-.8*Math.hypot(pcx,pcy))**2*(border?.3:1);
-    out.alt={q:pq,score:ps,partial:true};
+    out.alt={q:pq,score:ps,partial:true,cuts:[0,1,2,3].filter(k=>real[k]<.55).map(k=>[q[k],q[(k+1)%4]])};
   }
   return out;
 }
@@ -606,7 +745,7 @@ function render(){
   for(let k=0;k<bw*bh;k++){if(U[k]<0)continue;const xx=x0+k%bw,y=y0+((k/bw)|0),p=(y*W+xx)*4;
     const r=src[p]/ref[0],g=src[p+1]/ref[1],b=src[p+2]/ref[2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),sat=mx?(mx-mn)/mx:0;
     // skin and nails are warmer than the blank card under the same light
-    let bm=1;if(blob){const bx=Math.min(blob.w-1,(xx*blob.S)|0),by=Math.min(blob.h-1,(y*blob.S)|0);bm=blob.m[by*blob.w+bx]}
+    let bm=1;if(blob){if(blob.cuts&&blob.cuts.length){const X=xx*blob.S,Y=y*blob.S;for(const c of blob.cuts){const dd=c.r-(X*c.nx+Y*c.ny)+.3;bm=Math.min(bm,Math.max(0,Math.min(1,dd/(.8)+.5)))}}else{const bx=Math.min(blob.w-1,(xx*blob.S)|0),by=Math.min(blob.h-1,(y*blob.S)|0);bm=blob.m[by*blob.w+bx]}}
     Wt[k]=(1-sm(.1,.24,sat))*(1-sm(.05,.11,r-b))*sm(.22,.42,mx)*bm}
   const Wb=new Float32Array(bw*bh);
   for(let y=0;y<bh;y++)for(let xx=0;xx<bw;xx++){let s=0,c=0;
