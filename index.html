@@ -188,9 +188,10 @@ $('snap').onclick=async()=>{
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCam();else if(!$('home').classList.contains('hidden'))startCam()});
 startCam();
-let saveN=1;
 $('saveBtn').onclick=async()=>{
-  const name=`IMG_${new Date().toISOString().slice(0,10).replace(/-/g,'')}_${String(saveN++).padStart(3,'0')}.jpg`;
+  // name it like a phone camera does, from the local date and time, so every save is a new file
+  const t=new Date(),z=v=>String(v).padStart(2,'0');
+  const name=`IMG_${t.getFullYear()}${z(t.getMonth()+1)}${z(t.getDate())}_${z(t.getHours())}${z(t.getMinutes())}${z(t.getSeconds())}.jpg`;
   try{
     const blob=await (await fetch(outURL)).blob();
     const file=new File([blob],name,{type:'image/jpeg'});
