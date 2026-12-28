@@ -88,25 +88,39 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0;pointer-events
   <div class="grid s" id="suits"></div>
   <p><b>Secret entry on the camera screen.</b> Tap once for the value, like a clock face: 1 o'clock is Ace, 2 to 10 are themselves, 11 is Jack, 12 is Queen, and the middle is King. Then tap a corner for the suit: top left clubs, top right hearts, bottom right spades, bottom left diamonds. The flash icon dims after the first tap and brightens again when the card is set.</p>
   <p>Open this picker any time by holding the word Camera for a second.</p>
+  <p id="diag" style="font-size:13px;color:#777"></p>
 </div>
 
 <script>
 {
 const $=id=>document.getElementById(id);
+let lastErr='';
+addEventListener('error',e=>{lastErr=(e.message||'error')+' @'+(e.lineno||'')});
+addEventListener('unhandledrejection',e=>{lastErr='promise: '+(e.reason&&e.reason.message||e.reason)});
 const RANKS=['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
 const SUITS=['C','H','S','D'];
 const SYM={C:'♣',H:'♥',S:'♠',D:'♦'};
 const isRed=s=>s==='H'||s==='D';
 let card={r:'A',s:'S'};
 try{const c=JSON.parse(localStorage.getItem('bc-card'));if(c&&RANKS.includes(c.r)&&SUITS.includes(c.s))card=c}catch(e){}
-const saveCard=()=>{try{localStorage.setItem('bc-card',JSON.stringify(card))}catch(e){};cardArt(card)};
+const saveCard=()=>{try{localStorage.setItem('bc-card',JSON.stringify(card))}catch(e){};try{cardArt(card)}catch(e){lastErr=e.message}};
 const buzz=()=>{try{navigator.vibrate&&navigator.vibrate(25)}catch(e){}};
 
 /* ---------- secret clock taps ---------- */
 let pend=null,pendT=0,pendTimer;
-$('zone').addEventListener('pointerdown',e=>{
-  e.preventDefault();
+let lastTap=0;
+function onZoneTap(e,cx,cy){
+  if($('home').classList.contains('hidden')||!$('sheet').classList.contains('hidden'))return;
   const b=$('zone').getBoundingClientRect();
+  if(cx<b.left||cx>b.right||cy<b.top||cy>b.bottom)return;
+  const now=Date.now();if(now-lastTap<80)return;lastTap=now;
+  try{secretTap(cx,cy,b)}catch(err){lastErr=err.message}
+}
+// listen on the whole page so nothing layered over the viewfinder can swallow a tap
+document.addEventListener('touchstart',e=>{const t=e.changedTouches[0];if(t)onZoneTap(e,t.clientX,t.clientY)},{capture:true,passive:true});
+document.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch')onZoneTap(e,e.clientX,e.clientY)},true);
+function secretTap(cx,cy,b){
+  const e={clientX:cx,clientY:cy};
   const x=e.clientX-b.left-b.width/2,y=e.clientY-b.top-b.height/2;
   if(pend&&Date.now()-pendT<6000){
     card={r:pend,s:y<0?(x<0?'C':'H'):(x<0?'D':'S')};
@@ -118,13 +132,13 @@ $('zone').addEventListener('pointerdown',e=>{
   else{let a=Math.atan2(x,-y);if(a<0)a+=2*Math.PI;let h=Math.round(a/(Math.PI/6))%12;if(!h)h=12;r=RANKS[h-1]}
   pend=r;pendT=Date.now();$('flash').style.opacity=.5;buzz();
   clearTimeout(pendTimer);pendTimer=setTimeout(()=>{pend=null;$('flash').style.opacity=1},6000);
-});
+}
 
 /* ---------- practice picker (hold title) ---------- */
 let lp;
 $('title').addEventListener('pointerdown',()=>{lp=setTimeout(openSheet,800)});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('title').addEventListener(ev,()=>clearTimeout(lp)));
-function openSheet(){drawSheet();$('sheet').classList.remove('hidden')}
+function openSheet(){$('diag').textContent='Version 6 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
 function drawSheet(){
   $('ranks').innerHTML=RANKS.map(r=>`<b data-r="${r}" class="${r===card.r?'on':''}">${r}</b>`).join('');
   $('suits').innerHTML=SUITS.map(s=>`<b data-s="${s}" class="${(s===card.s?'on ':'')+(isRed(s)?'red':'')}">${SYM[s]}</b>`).join('');
