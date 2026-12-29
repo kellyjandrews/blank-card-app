@@ -138,7 +138,7 @@ function secretTap(cx,cy,b){
 let lp;
 $('title').addEventListener('pointerdown',()=>{lp=setTimeout(openSheet,800)});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('title').addEventListener(ev,()=>clearTimeout(lp)));
-function openSheet(){$('diag').textContent='Version 12 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
+function openSheet(){$('diag').textContent='Version 13 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
 function drawSheet(){
   $('ranks').innerHTML=RANKS.map(r=>`<b data-r="${r}" class="${r===card.r?'on':''}">${r}</b>`).join('');
   $('suits').innerHTML=SUITS.map(s=>`<b data-s="${s}" class="${(s===card.s?'on ':'')+(isRed(s)?'red':'')}">${SYM[s]}</b>`).join('');
@@ -169,6 +169,7 @@ async function handle(f){
     const bx=baseCanvas.getContext('2d',{willReadFrequently:true});bx.drawImage(img,0,0,W,H);
     baseData=bx.getImageData(0,0,W,H);
     const im=await cardArt(card);if(im)ready[card.r+card.s]=im;
+    await loadNet();
     const q=detect();
     quad=q||defaultQuad();
     if(q)render();
@@ -204,7 +205,7 @@ $('snap').onclick=async()=>{
   if(!$('home').classList.contains('hidden'))startCam();
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCam();else if(!$('home').classList.contains('hidden'))startCam()});
-startCam();
+startCam();setTimeout(loadNet,0);
 $('saveBtn').onclick=async()=>{
   if($('saveBtn').dataset.skip){delete $('saveBtn').dataset.skip;return}
   // name it like a phone camera does, from the local date and time, so every save is a new file
@@ -225,7 +226,7 @@ $('back').onclick=()=>{stopEdit(false);show('home');startCam()};
 function defaultQuad(){const w=W*.3,h=w*1.4,cx=W/2,cy=H/2;return [[cx-w/2,cy-h/2],[cx+w/2,cy-h/2],[cx+w/2,cy+h/2],[cx-w/2,cy+h/2]]}
 
 /* ---------- blank card detection ---------- */
-let blob=null;
+let blob=null,netVis=null;
 function detect(){
   blob=null;
   const S=Math.min(1,480/Math.max(W,H));
@@ -253,8 +254,24 @@ function detect(){
     EGY[i]=(Bv[i+w-1]+2*Bv[i+w]+Bv[i+w+1]-Bv[i-w-1]-2*Bv[i-w]-Bv[i-w+1])/8}
   const LD=lineDetect(d,w,h);window.__LD=LD;
   const LDok=LD&&LD.flat>=.7&&LD.smin>=.3&&LD.score>=.02;
+  // the trained net: best at fans and partly hidden cards; the line finder is more exact on whole cards
+  const ND=netDetect(w,h);window.__ND=ND;netVis=null;
+  const ndOK=ND&&ND.conf>.75&&(()=>{const q=ND.q,S4=[0,1,2,3].map(k=>dist(q[k],q[(k+1)%4])),r=((S4[0]+S4[2])/(S4[1]+S4[3]));const ratio=Math.max(r,1/r);
+    const ar=polyArea(q)/(w*h);return ratio>1.15&&ratio<1.75&&ar>.02&&ar<.75&&q.every(p=>p[0]>-.15*w&&p[0]<1.15*w&&p[1]>-.15*h&&p[1]<1.15*h)})();
+  // the rule-based finders are more exact when they are right; the net decides when they disagree with it
+  // how much the net thinks a quad is the blank card: mean "whole card" score inside it
+  const netScore=q=>{const g=ND.vm;let s=0,c=0;for(let gy=0;gy<g.gh;gy++)for(let gx=0;gx<g.gw;gx++){let xn=(gx+.5)/g.gw,yn=(gy+.5)/g.gh;if(g.rot){const t=xn;xn=yn;yn=1-t}
+      const x=xn*w,y=yn*h;let sg=0;for(let k=0;k<4;k++){const p=q[k],r=q[(k+1)%4];const cr=(r[0]-p[0])*(y-p[1])-(r[1]-p[1])*(x-p[0]);sg|=cr>0?1:cr<0?2:0}
+      if(sg!==3){s+=g.a[gy*g.gw+gx];c++}}return c?s/c:0};
+  const pick=(q,partial)=>{if(q&&ndOK)window.__NS=[netScore(q),partial?quadIoU(q,ND.q,w,h):-1];
+    // keep a whole card if the net agrees, or if the net's card is somewhere else entirely
+    // (then the net is likely fooled; in a fan its card overlaps the one in front)
+    const keep=q&&(!ndOK||(partial?quadIoU(q,ND.q,w,h)>.75:netScore(q)>.45));
+    if(ndOK&&!keep){blob=null;netVis=ND.vm;q=ND.q}
+    return q?orient(q.map(([x,y])=>[(x+.5)/S,(y+.5)/S])):null};
+
   // all four sides found: that is the card. Three sides only: let the blob search try first (fans)
-  if(LDok&&LD.miss<0)return orient(LD.q.map(([x,y])=>[(x+.5)/S,(y+.5)/S]));
+  if(LDok&&LD.miss<0)return pick(LD.q);
   const lab=new Int32Array(n),stack=new Int32Array(n),pix=new Int32Array(n),M=new Uint8Array(n),E=new Uint8Array(n);
   let best=null,bestP=null;
   for(const gMax of [255,14,7])for(const satMax of [.2,.35])for(const T of Ts){
@@ -296,8 +313,8 @@ function detect(){
   // sides all show, with a card's shape, is never rebuilt (that turned cards a quarter)
   const wholeOK=best&&best.nReal===4&&best.ratio>1.22&&best.ratio<1.62;
   if(bestP&&!wholeOK&&(!best||bestP.score>best.score*2.4))best=bestP;
-  if(LDok&&(!best||!best.partial&&best.score<.03))return orient(LD.q.map(([x,y])=>[(x+.5)/S,(y+.5)/S]));
-  if(!best||best.score<.006)return null;
+  if(LDok&&(!best||!best.partial&&best.score<.03))return pick(LD.q);
+  if(!best||best.score<.006)return pick(null);
   // soft mask of the card's visible white, so the face never spills onto other cards or paper
   const m=new Float32Array(n);for(const i of best.pix)m[i]=1;
   for(let k=0;k<best.er+2;k++){const P=m.slice();for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;if(!P[i]&&(P[i-1]||P[i+1]||P[i-w]||P[i+w]))m[i]=1}}
@@ -311,7 +328,7 @@ function detect(){
       const r=a[0]*nx+a[1]*ny;if(cx0*nx+cy0*ny>r){nx=-nx;ny=-ny;return {nx,ny,r:-r}}return {nx,ny,r}});
     blob={m:mb,w,h,S,cuts};
   }
-  return orient(best.q.map(([x,y])=>[(x+.5)/S,(y+.5)/S]));
+  return pick(best.q,best.partial);
 }
 
 /* Find the card by its straight sides, whatever the brightness: edges in colour, straight lines
@@ -432,6 +449,87 @@ function planeFit(P){ // least squares z = a + b u + c v
   const det3=m=>m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1])-m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0])+m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);
   const D=det3(M)||1;return [0,1,2].map(c=>det3(M.map((r,i)=>r.map((v,j)=>j===c?z[i]:v)))/D);
 }
+/* Tiny convolutional net that marks the blank card: channel 0 = visible blank face,
+   channel 1 = the whole blank card including parts hidden behind other cards or fingers. */
+var BlankNet={ok:false,
+  async load(base){const [meta,bin]=await Promise.all([fetch(base+'.json').then(r=>r.json()),fetch(base+'.bin').then(r=>r.arrayBuffer())]);
+    const h=new Uint16Array(bin),f=new Float32Array(h.length);
+    for(let i=0;i<h.length;i++){const x=h[i],s=x&0x8000?-1:1,e=(x>>10)&31,m=x&1023;f[i]=e===0?s*m*5.960464477539063e-8:e===31?(m?NaN:s*Infinity):s*Math.pow(2,e-15)*(1+m/1024)}
+    this.meta=meta;this.W=f;return this},
+  conv(inp,C,H,Wd,L,relu=true){
+    const {o:O,i:I,k:K,s:S,d:D}=L,P=K===3?D:0,Ho=Math.floor((H+2*P-D*(K-1)-1)/S)+1,Wo=Math.floor((Wd+2*P-D*(K-1)-1)/S)+1;
+    const out=new Float32Array(O*Ho*Wo),w=this.W,wo=L.w,bo=L.b;
+    for(let o=0;o<O;o++){const ob=o*Ho*Wo,bias=w[bo+o];out.fill(bias,ob,ob+Ho*Wo);
+      for(let i=0;i<I;i++){const ib=i*H*Wd;
+        for(let ky=0;ky<K;ky++)for(let kx=0;kx<K;kx++){const wt=w[wo+((o*I+i)*K+ky)*K+kx];if(wt===0)continue;
+          const dy=ky*D-P,dx=kx*D-P;
+          for(let y=0;y<Ho;y++){const iy=y*S+dy;if(iy<0||iy>=H)continue;const rb=ib+iy*Wd,orow=ob+y*Wo;
+            let x0=0;while(x0<Wo&&x0*S+dx<0)x0++;let x1=Wo;while(x1>x0&&(x1-1)*S+dx>=Wd)x1--;
+            if(S===1){const sh=rb+dx;for(let x=x0;x<x1;x++)out[orow+x]+=wt*inp[sh+x]}
+            else{for(let x=x0;x<x1;x++)out[orow+x]+=wt*inp[rb+x*S+dx]}}}}
+      if(relu)for(let j=ob;j<ob+Ho*Wo;j++)if(out[j]<0)out[j]=0}
+    return {d:out,C:O,H:Ho,W:Wo}},
+  up(t){const {d,C,H,W}=t,H2=H*2,W2=W*2,o=new Float32Array(C*H2*W2);
+    for(let c=0;c<C;c++)for(let y=0;y<H2;y++){const sr=c*H*W+(y>>1)*W,dr=c*H2*W2+y*W2;for(let x=0;x<W2;x++)o[dr+x]=d[sr+(x>>1)]}
+    return {d:o,C,H:H2,W:W2}},
+  cat(a,b){const o=new Float32Array(a.d.length+b.d.length);o.set(a.d,0);o.set(b.d,a.d.length);return {d:o,C:a.C+b.C,H:a.H,W:a.W}},
+  run(rgb,W,H){ // rgb: Uint8ClampedArray RGBA of a W x H (192x256) image
+    const x=new Float32Array(3*W*H);for(let i=0;i<W*H;i++){x[i]=rgb[i*4]/255-.5;x[W*H+i]=rgb[i*4+1]/255-.5;x[2*W*H+i]=rgb[i*4+2]/255-.5}
+    let t={d:x,C:3,H,W};const M=this.meta;
+    const seq=(t,ls)=>{for(const L of ls)t=this.conv(t.d,t.C,t.H,t.W,L);return t};
+    const a=seq(t,M.e1),b=seq(a,M.e2),c=seq(b,M.e3),d=seq(c,M.e4);
+    let u=seq(this.cat(this.up(d),c),M.d3);u=seq(this.cat(this.up(u),b),M.d2);u=seq(this.cat(this.up(u),a),M.d1);
+    const o=this.conv(u.d,u.C,u.H,u.W,M.head[0],false);
+    for(let i=0;i<o.d.length;i++)o.d[i]=1/(1+Math.exp(-o.d[i]));
+    return o}
+};
+
+var netReady=null;
+function loadNet(){if(!netReady)netReady=BlankNet.load('model/blank').then(()=>{BlankNet.ok=true}).catch(e=>{console.log('net',e)});return netReady}
+/* run the net on the photo and fit the whole blank card from its output (coords at detect scale w x h) */
+function netDetect(w,h){
+  if(!BlankNet.ok)return null;
+  const NW=192,NH=256,c=document.createElement('canvas');c.width=NW;c.height=NH;const x=c.getContext('2d',{willReadFrequently:true});
+  const rot=W>H;
+  if(rot){x.translate(NW,0);x.rotate(Math.PI/2);x.drawImage(baseCanvas,0,0,NH,NW)}else x.drawImage(baseCanvas,0,0,NW,NH);
+  const o=BlankNet.run(x.getImageData(0,0,NW,NH).data,NW,NH),gw=o.W,gh=o.H,n=gw*gh,V=o.d.subarray(0,n),A=o.d.subarray(n,2*n);
+  // largest piece of "whole card"
+  const lab=new Int32Array(n),st=[];let best=0,bestN=0,L=0;
+  for(let i=0;i<n;i++){if(A[i]<.5||lab[i])continue;L++;let cnt=0;st.push(i);lab[i]=L;
+    while(st.length){const j=st.pop();cnt++;const px=j%gw,py=(j/gw)|0;for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const xx=px+dx,yy=py+dy;if(xx<0||yy<0||xx>=gw||yy>=gh)continue;const t=yy*gw+xx;if(A[t]>=.5&&!lab[t]){lab[t]=L;st.push(t)}}}
+    if(cnt>bestN){bestN=cnt;best=L}}
+  if(bestN<n*.015)return null;
+  let pSum=0,vis=0;const rmin=new Int32Array(gh).fill(gw),rmax=new Int32Array(gh).fill(-1),cmin=new Int32Array(gw).fill(gh),cmax=new Int32Array(gw).fill(-1);
+  for(let i=0;i<n;i++)if(lab[i]===best){pSum+=A[i];if(V[i]>.5)vis++;const px=i%gw,py=(i/gw)|0;if(px<rmin[py])rmin[py]=px;if(px>rmax[py])rmax[py]=px;if(py<cmin[px])cmin[px]=py;if(py>cmax[px])cmax[px]=py}
+  const B=[];for(let y=0;y<gh;y++)if(rmax[y]>=0)B.push([rmin[y],y],[rmax[y]+1,y]);for(let xx=0;xx<gw;xx++)if(cmax[xx]>=0)B.push([xx,cmin[xx]],[xx,cmax[xx]+1]);
+  let hull=convexHull(B);if(hull.length<4)return null;
+  let q=sideQuad(hull,B,gw,gh);if(!q){q=maxQuad(hull);if(!q)return null;q=refine(q,B)}
+  // to detect-scale coordinates
+  const toImg=([u,v])=>{let xn=u/gw,yn=v/gh;if(rot){const t=xn;xn=yn;yn=1-t}return [xn*w,yn*h]};
+  q=q.map(toImg);
+  // snap each side to the sharp edge nearby, where the side is visible
+  const R=Math.max(3,Math.round(1.6*w/gw)),lines=[];
+  for(let k=0;k<4;k++){const a=q[k],b=q[(k+1)%4],Ls=dist(a,b)||1,nx=-(b[1]-a[1])/Ls,ny=(b[0]-a[0])/Ls;const P=[];
+    for(let t=.08;t<=.92;t+=1.5/Ls){const px=a[0]+(b[0]-a[0])*t,py=a[1]+(b[1]-a[1])*t;let bm=0,bd=0;
+      for(let d=-R;d<=R;d++){const xx=Math.round(px+nx*d),yy=Math.round(py+ny*d);if(xx<2||yy<2||xx>=w-2||yy>=h-2)continue;const g=Math.abs(EGX[yy*EW+xx]*nx+EGY[yy*EW+xx]*ny);if(g>bm){bm=g;bd=d}}
+      if(bm>=10)P.push([px+nx*bd,py+ny*bd])}
+    if(P.length>=Ls*.25/1.5&&P.length>=6){ // least-squares line through the edge points (robust: drop the worst third once)
+      let fit=lineFit(P);const r=P.map(p=>Math.abs((p[0]-fit.c[0])*fit.n[0]+(p[1]-fit.c[1])*fit.n[1]));const lim=r.slice().sort((x,y)=>x-y)[Math.floor(r.length*.66)];
+      const P2=P.filter((p,i)=>r[i]<=lim+.5);if(P2.length>=5)fit=lineFit(P2);
+      // keep the fitted line only if it runs close to the net's side
+      if(Math.abs((a[0]-fit.c[0])*fit.n[0]+(a[1]-fit.c[1])*fit.n[1])<R*1.5&&Math.abs((b[0]-fit.c[0])*fit.n[0]+(b[1]-fit.c[1])*fit.n[1])<R*1.5){lines.push(fit);continue}}
+    lines.push({c:[(a[0]+b[0])/2,(a[1]+b[1])/2],n:[nx,ny]})}
+  const meet=(l1,l2)=>{const a1=l1.n[0],b1=l1.n[1],c1=a1*l1.c[0]+b1*l1.c[1],a2=l2.n[0],b2=l2.n[1],c2=a2*l2.c[0]+b2*l2.c[1],det=a1*b2-a2*b1;if(Math.abs(det)<1e-6)return null;return [(c1*b2-c2*b1)/det,(a1*c2-a2*c1)/det]};
+  const q2=[0,1,2,3].map(k=>meet(lines[(k+3)%4],lines[k]));
+  if(q2.every(p=>p)&&polyArea(q2)>polyArea(q)*.7&&polyArea(q2)<polyArea(q)*1.3)q=q2;
+  // visible-face map at detect scale, for masking
+  const vm={g:V.slice(),a:A.slice(),gw,gh,rot};
+  return {q,conf:pSum/bestN,visFrac:vis/bestN,area:bestN/n,vm};
+}
+function lineFit(P){let cx=0,cy=0;for(const p of P){cx+=p[0];cy+=p[1]}cx/=P.length;cy/=P.length;let sxx=0,sxy=0,syy=0;
+  for(const p of P){const dx=p[0]-cx,dy=p[1]-cy;sxx+=dx*dx;sxy+=dx*dy;syy+=dy*dy}const th=.5*Math.atan2(2*sxy,sxx-syy);return {c:[cx,cy],n:[-Math.sin(th),Math.cos(th)]}}
+function quadIoU(a,b,w,h){const G=48;let i=0,u=0;const inside=(q,x,y)=>{let s=0;for(let k=0;k<4;k++){const p=q[k],r=q[(k+1)%4];const c=(r[0]-p[0])*(y-p[1])-(r[1]-p[1])*(x-p[0]);if(c>0)s|=1;else if(c<0)s|=2}return s!==3};
+  for(let gy=0;gy<G;gy++)for(let gx=0;gx<G;gx++){const x=(gx+.5)/G*w,y=(gy+.5)/G*h,A=inside(a,x,y),B=inside(b,x,y);if(A&&B)i++;if(A||B)u++}return u?i/u:0}
 let EGX=null,EGY=null,EW=0,EV=null;
 /* share of points along the quad's sides that sit on a sharp edge: a card has crisp edges, a patch of light does not */
 function edgeSupport(q,w,h){
@@ -816,7 +914,11 @@ function render(){
     const r=src[p]/ref[0],g=src[p+1]/ref[1],b=src[p+2]/ref[2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),sat=mx?(mx-mn)/mx:0;
     // skin and nails are warmer than the blank card under the same light
     let bm=1;if(blob){if(blob.cuts&&blob.cuts.length){const X=xx*blob.S,Y=y*blob.S;for(const c of blob.cuts){const dd=c.r-(X*c.nx+Y*c.ny)+.3;bm=Math.min(bm,Math.max(0,Math.min(1,dd/(.8)+.5)))}}else{const bx=Math.min(blob.w-1,(xx*blob.S)|0),by=Math.min(blob.h-1,(y*blob.S)|0);bm=blob.m[by*blob.w+bx]}}
-    Wt[k]=cm[k]*bm}
+    let nv=1;if(netVis){const g=netVis;let xn=xx/W,yn=y/H;if(g.rot){const t=xn;xn=1-yn;yn=t}
+      const fx=Math.min(g.gw-1.001,Math.max(0,xn*g.gw-.5)),fy=Math.min(g.gh-1.001,Math.max(0,yn*g.gh-.5)),ix=fx|0,iy=fy|0,ax=fx-ix,ay=fy-iy;
+      let mx=0;for(let dy=-1;dy<=2;dy++)for(let dx=-1;dx<=2;dx++){const xx2=Math.min(g.gw-1,Math.max(0,ix+dx)),yy2=Math.min(g.gh-1,Math.max(0,iy+dy));mx=Math.max(mx,g.g[yy2*g.gw+xx2])}
+      nv=Math.max(0,Math.min(1,(mx-.25)/.3))}
+    Wt[k]=cm[k]*bm*nv}
   const Wb=new Float32Array(bw*bh);
   for(let y=0;y<bh;y++)for(let xx=0;xx<bw;xx++){let s=0,c=0;
     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,x2=xx+dx;if(yy<0||x2<0||yy>=bh||x2>=bw)continue;s+=Wt[yy*bw+x2];c++}
@@ -844,7 +946,7 @@ let editing=false,handles=[];
 $('editBtn').onclick=()=>editing?stopEdit(true):startEdit();
 function imgRect(){const b=$('out').getBoundingClientRect(),s=Math.min(b.width/W,b.height/H);return {x:b.left+(b.width-W*s)/2,y:b.top+(b.height-H*s)/2,s}}
 function startEdit(){
-  editing=true;blob=null;$('editBtn').textContent='Done';$('edit').classList.remove('hidden');$('tip').classList.remove('hidden');$('hint').classList.add('hidden');
+  editing=true;blob=null;netVis=null;$('editBtn').textContent='Done';$('edit').classList.remove('hidden');$('tip').classList.remove('hidden');$('hint').classList.add('hidden');
   handles=quad.map((p,i)=>{const h=document.createElement('div');h.className='h';document.body.appendChild(h);
     h.addEventListener('pointerdown',e=>{h.setPointerCapture(e.pointerId);h.dragging=true});
     h.addEventListener('pointermove',e=>{if(!h.dragging)return;const r=imgRect();quad[i]=[Math.max(0,Math.min(W,(e.clientX-r.x)/r.s)),Math.max(0,Math.min(H,(e.clientY-r.y)/r.s))];place()});
