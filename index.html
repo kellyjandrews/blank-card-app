@@ -138,7 +138,7 @@ function secretTap(cx,cy,b){
 let lp;
 $('title').addEventListener('pointerdown',()=>{lp=setTimeout(openSheet,800)});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('title').addEventListener(ev,()=>clearTimeout(lp)));
-function openSheet(){$('diag').textContent='Version 11 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
+function openSheet(){$('diag').textContent='Version 12 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
 function drawSheet(){
   $('ranks').innerHTML=RANKS.map(r=>`<b data-r="${r}" class="${r===card.r?'on':''}">${r}</b>`).join('');
   $('suits').innerHTML=SUITS.map(s=>`<b data-s="${s}" class="${(s===card.s?'on ':'')+(isRed(s)?'red':'')}">${SYM[s]}</b>`).join('');
@@ -282,7 +282,7 @@ function detect(){
         if(!cand)continue;
         if(er){const mx=cand.q.reduce((a,p)=>a+p[0],0)/4,my=cand.q.reduce((a,p)=>a+p[1],0)/4;
           cand.q=cand.q.map(([x,y])=>{const L=Math.hypot(x-mx,y-my)||1;return [x+(x-mx)/L*er*1.4,y+(y-my)/L*er*1.4]})}
-        if(window.__dbg)__dbg.push({gMax,T,satMax,er,cnt,border,score:+cand.score.toFixed(4),q:cand.q.map(p=>p.map(Math.round))});
+        if(window.__dbg)__dbg.push({gMax,T,satMax,er,cnt,border,score:+cand.score.toFixed(4),sr:+(cand.sr||0).toFixed(3),q:cand.q.map(p=>p.map(Math.round))});
         if(!best||cand.score>best.score){best={q:cand.q,score:cand.score,pix:pix.slice(0,cnt),er,nReal:cand.nReal,ratio:cand.ratio}}
         if(cand.alt&&(!bestP||cand.alt.score>bestP.score)){
           let aq=cand.alt.q;
@@ -359,11 +359,11 @@ function lineDetect(d,w,h){
     pairs.push([a,b,(a.th+(adiff(a.th,b.th)===Math.abs(a.th-b.th)?b.th:b.th+(b.th<a.th?Math.PI:-Math.PI)))/2])}
   const sampleOK=(x,y)=>x>=1&&y>=1&&x<w-1&&y<h-1;
   // share of a side that sits on an edge running the same way
-  const support=(a,b)=>{const L=dist(a,b)||1,nx=-(b[1]-a[1])/L,ny=(b[0]-a[0])/L;let on=0,all=0;
+  const support=(a,b)=>{const L=dist(a,b)||1,nx=-(b[1]-a[1])/L,ny=(b[0]-a[0])/L;let on=0,all=0,pk=0;
     for(let t=.12;t<=.88;t+=1.5/L){const px=a[0]+(b[0]-a[0])*t,py=a[1]+(b[1]-a[1])*t;
       if(!sampleOK(px,py))continue;all++;
       for(let dd=-2;dd<=2;dd++){const xx=Math.round(px+nx*dd),yy=Math.round(py+ny*dd);if(!sampleOK(xx,yy))continue;const i=yy*w+xx;
-        if(edge[i]&&Math.abs(gxA[i]*nx+gyA[i]*ny)>.85*mag[i]){on++;break}}}
+        if(edge[i]&&Math.abs(gxA[i]*nx+gyA[i]*ny)>.85*mag[i]){on++;pk+=mag[i];break}}}
     if(all<=4)return 0;
     // the two sides of a card's edge differ (card against background); a printed line has paper on both sides
     const df=[];for(let t=.15;t<=.85;t+=.05){const px=a[0]+(b[0]-a[0])*t,py=a[1]+(b[1]-a[1])*t;
@@ -371,7 +371,9 @@ function lineDetect(d,w,h){
       if(!sampleOK(x1,y1)||!sampleOK(x2,y2))continue;const i1=y1*w+x1,i2=y2*w+x2;
       df.push(Math.abs(C[0][i1]-C[0][i2])+Math.abs(C[1][i1]-C[1][i2])+Math.abs(C[2][i1]-C[2][i2]))}
     df.sort((x,y)=>x-y);const dm=df.length?df[df.length>>1]:0;
-    return on/all*Math.min(1,dm/30)};
+    // a card's edge is a sharp step; a blurred thing in the background has soft edges
+    const sharp=on&&dm?Math.max(0,Math.min(1,((pk/on)/(dm/3)-.12)/.14)):0;
+    return on/all*Math.min(1,dm/30)*sharp};
   window.__LDinfo={hi,edges:edge.reduce((a,b)=>a+b,0),lines:Ls.map(l=>[Math.round(l.th*180/Math.PI),l.r]),pairs:pairs.length,w,h};
   let best=null;const seen=new Set();const cands=[];
   for(let i=0;i<pairs.length;i++)for(let j=i+1;j<pairs.length;j++){
@@ -440,6 +442,17 @@ function edgeSupport(q,w,h){
       if(m>=12)on++}}
   return all?on/all:0;
 }
+/* how sharp the quad's sides are: peak gradient against the step across the side.
+   A card in the hand is in focus; a pale blurred thing in the background is not. */
+function edgeSharp(q,w,h){let r=0,n=0;
+  for(let k=0;k<4;k++){const a=q[k],b=q[(k+1)%4],L=dist(a,b)||1,nx=-(b[1]-a[1])/L,ny=(b[0]-a[0])/L;
+    for(let t=.15;t<.86;t+=.07){const px=a[0]+(b[0]-a[0])*t,py=a[1]+(b[1]-a[1])*t;
+      const x1=Math.round(px+nx*5),y1=Math.round(py+ny*5),x2=Math.round(px-nx*5),y2=Math.round(py-ny*5);
+      if(x1<1||y1<1||x2<1||y2<1||x1>=w-1||x2>=w-1||y1>=h-1||y2>=h-1)continue;
+      const step=Math.abs(EV[y1*w+x1]-EV[y2*w+x2]);if(step<20)continue;
+      let m=0;for(let d=-3;d<=3;d++){const xx=Math.round(px+nx*d),yy=Math.round(py+ny*d);m=Math.max(m,Math.abs(EGX[yy*EW+xx]*nx+EGY[yy*EW+xx]*ny))}
+      r+=m/step;n++}}
+  edgeSharp.last=n?r/n:-1;return n<6?1:Math.max(.05,Math.min(1,((r/n)-.15)/.1))}
 function evalComp(pix,cnt,w,h,border,er=0,T=128){
   const rmin=new Int32Array(h).fill(w),rmax=new Int32Array(h).fill(-1),cmin=new Int32Array(w).fill(h),cmax=new Int32Array(w).fill(-1);
   for(let k=0;k<cnt;k++){const i=pix[k],x=i%w,y=(i/w)|0;
@@ -460,8 +473,9 @@ function evalComp(pix,cnt,w,h,border,er=0,T=128){
   const par=Math.min(L[0],L[2])/Math.max(L[0],L[2])*Math.min(L[1],L[3])/Math.max(L[1],L[3]);
   const cxm=q.reduce((s,p)=>s+p[0],0)/4/w-.5,cym=q.reduce((s,p)=>s+p[1],0)/4/h-.5;
   const center=(1-.8*Math.hypot(cxm,cym))*(border?.3:1);
-  const score=Math.sqrt(cnt/(w*h))*fill**3*conv**2*Math.exp(-2.5*Math.abs(Math.log(ratio/1.4)))*par*center*edgeSupport(q,w,h)**2;
-  let out={q,score,partial:false,ratio};
+  let score=Math.sqrt(cnt/(w*h))*fill**3*conv**2*Math.exp(-2.5*Math.abs(Math.log(ratio/1.4)))*par*center*edgeSupport(q,w,h)**2;
+  const shp=edgeSharp(q,w,h);score*=shp;
+  let out={q,score,partial:false,ratio,sr:edgeSharp.last};
   // part of the card hidden (fanned cards, a thumb across it): rebuild the whole card from the
   // sides that are really visible and a playing card's 1 : 1.4 shape
   const real=[0,1,2,3].map(k=>sideSupport(q,k,B,w,h,er,T));
@@ -471,7 +485,7 @@ function evalComp(pix,cnt,w,h,border,er=0,T=128){
     const rs=real.filter(v=>v>=.55),sup=rs.reduce((a,v)=>a+v,0)/rs.length;
     const pcx=pq.reduce((s,p)=>s+p[0],0)/4/w-.5,pcy=pq.reduce((s,p)=>s+p[1],0)/4/h-.5;
     const ps=.6*Math.sqrt(cnt/(w*h))*Math.min(1,cnt/ha)**2*sup**2*(1-.8*Math.hypot(pcx,pcy))**2*(border?.3:1);
-    out.alt={q:pq,score:ps,partial:true,cuts:[0,1,2,3].filter(k=>real[k]<.55).map(k=>[q[k],q[(k+1)%4]])};
+    out.alt={q:pq,score:ps*shp,partial:true,cuts:[0,1,2,3].filter(k=>real[k]<.55).map(k=>[q[k],q[(k+1)%4]])};
   }
   return out;
 }
