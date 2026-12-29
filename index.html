@@ -138,7 +138,7 @@ function secretTap(cx,cy,b){
 let lp;
 $('title').addEventListener('pointerdown',()=>{lp=setTimeout(openSheet,800)});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('title').addEventListener(ev,()=>clearTimeout(lp)));
-function openSheet(){$('diag').textContent='Version 10 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
+function openSheet(){$('diag').textContent='Version 11 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
 function drawSheet(){
   $('ranks').innerHTML=RANKS.map(r=>`<b data-r="${r}" class="${r===card.r?'on':''}">${r}</b>`).join('');
   $('suits').innerHTML=SUITS.map(s=>`<b data-s="${s}" class="${(s===card.s?'on ':'')+(isRed(s)?'red':'')}">${SYM[s]}</b>`).join('');
@@ -715,6 +715,60 @@ function inv3(m){const [a,b,c,d,e,f,g,h,i]=m;const A=e*i-f*h,B=-(d*i-f*g),C=d*h-
   return [A,-(b*i-c*h),b*f-c*e,B,a*i-c*g,-(a*f-c*d),C,-(a*h-b*g),a*e-b*d].map(v=>v/det)}
 const sm=(a,b,v)=>{const t=Math.min(1,Math.max(0,(v-a)/(b-a)));return t*t*(3-2*t)};
 
+
+function solveLin(A,b){const n=b.length;for(let i=0;i<n;i++){let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;
+  [A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];const d=A[i][i]||1e-9;for(let r=i+1;r<n;r++){const f=A[r][i]/d;for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}
+  const x=new Array(n).fill(0);for(let i=n-1;i>=0;i--){let t=b[i];for(let c=i+1;c<n;c++)t-=A[i][c]*x[c];x[i]=t/(A[i][i]||1e-9)}return x}
+function cardMask(src,U,Vv,bw,bh,x0,y0,fw,fh){
+  const g=Math.max(1,Math.round(Math.max(bw,bh)/360)),gw=Math.ceil(bw/g),gh=Math.ceil(bh/g),W4=W*4;
+  const basis=(u,v)=>[1,u,v,u*u,u*v,v*v];
+  // samples on a grid, away from the card's own edges
+  const S=[];for(let gy=0;gy<gh;gy++)for(let gx=0;gx<gw;gx++){const k=gy*g*bw+gx*g,u=U[k];if(u<0)continue;const uu=u/fw,vv=Vv[k]/fh;
+    if(uu<.05||uu>.95||vv<.04||vv>.96)continue;const p=((y0+gy*g)*W+x0+gx*g)*4;S.push([uu,vv,src[p],src[p+1],src[p+2]])}
+  let coef=null,w=S.map(()=>1);
+  for(let it=0;it<4;it++){
+    coef=[2,3,4].map(ch=>{const A=Array.from({length:6},()=>new Array(6).fill(0)),bb=new Array(6).fill(0);
+      for(let i=0;i<S.length;i++){if(!w[i])continue;const f=basis(S[i][0],S[i][1]);for(let r=0;r<6;r++){bb[r]+=f[r]*S[i][ch];for(let c=0;c<6;c++)A[r][c]+=f[r]*f[c]}}
+      for(let r=0;r<6;r++)A[r][r]+=1e-3;return solveLin(A,bb)});
+    const res=S.map(q=>{const f=basis(q[0],q[1]);return Math.max(...[0,1,2].map(c=>Math.abs(q[2+c]-coef[c].reduce((a,v,i)=>a+v*f[i],0))))});
+    const srt=res.slice().sort((a,b)=>a-b),med=srt[srt.length>>1]||4,lim=Math.max(14,med*3.5);
+    // first pass: keep the brighter, plainer half (the blank), later passes: inliers of the fit
+    w=res.map(r=>r<lim?1:0);
+  }
+  const model=(uu,vv)=>{const f=basis(uu,vv);return coef.map(c=>c.reduce((a,v,i)=>a+v*f[i],0))};
+  // match score on the grid
+  const M=new Uint8Array(gw*gh),In=new Uint8Array(gw*gh);
+  for(let gy=0;gy<gh;gy++)for(let gx=0;gx<gw;gx++){const k=gy*g*bw+gx*g;if(U[k]<0)continue;In[gy*gw+gx]=1;
+    const m=model(U[k]/fw,Vv[k]/fh),p=((y0+gy*g)*W+x0+gx*g)*4,L=Math.max(40,(m[0]+m[1]+m[2])/3);
+    const d=Math.max(Math.abs(src[p]-m[0]),Math.abs(src[p+1]-m[1]),Math.abs(src[p+2]-m[2]))/L;
+    const warm=((src[p]-src[p+2])-(m[0]-m[2]))/L; // skin is warmer than the card under the same light
+    M[gy*gw+gx]=d<.16&&warm<.07?1:0}
+  const morph=(A,r,dil)=>{const B=new Uint8Array(A.length);for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){let v=dil?0:1;
+    for(let dy=-r;dy<=r&&(dil?!v:v);dy++)for(let dx=-r;dx<=r;dx++){if(dx*dx+dy*dy>r*r)continue;const yy=y+dy,xx=x+dx;
+      const a=(yy<0||xx<0||yy>=gh||xx>=gw)?(dil?0:1):(In[yy*gw+xx]?A[yy*gw+xx]:(dil?0:1));if(dil&&a){v=1;break}if(!dil&&!a){v=0;break}}
+    B[y*gw+x]=v}return B};
+  let A=morph(morph(M,1,true),1,false); // close small specks of noise
+  const r=Math.max(1,Math.round(.012*Math.max(gw,gh*.7)));
+  A=morph(morph(A,r,false),r,true); // open: drop thin strips such as a covering card's white border
+  // keep the main piece of card
+  const lab=new Int32Array(gw*gh),st=[];let bestL=0,bestN=0,L=0;const sizes=[0];
+  for(let i=0;i<A.length;i++){if(!A[i]||lab[i])continue;L++;let n=0;st.push(i);lab[i]=L;
+    while(st.length){const j=st.pop();n++;const x=j%gw,y=(j/gw)|0;for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=gw||yy>=gh)continue;const t=yy*gw+xx;if(A[t]&&!lab[t]){lab[t]=L;st.push(t)}}}
+    sizes.push(n);if(n>bestN){bestN=n;bestL=L}}
+  for(let i=0;i<A.length;i++)A[i]=lab[i]&&sizes[lab[i]]>bestN*.15?1:0;
+  // fill small holes inside the card (noise), not big ones (a thumb inside the edge)
+  const hl=new Int32Array(gw*gh);L=0;
+  for(let i=0;i<A.length;i++){if(A[i]||hl[i]||!In[i])continue;L++;let n=0,edge=false;const mem=[];st.push(i);hl[i]=L;
+    while(st.length){const j=st.pop();n++;mem.push(j);const x=j%gw,y=(j/gw)|0;for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const xx=x+dx,yy=y+dy;if(xx<0||yy<0||xx>=gw||yy>=gh){edge=true;continue}const t=yy*gw+xx;if(!In[t]){edge=true;continue}if(!A[t]&&!hl[t]){hl[t]=L;st.push(t)}}}
+    if(!edge&&n<bestN*.03)for(const j of mem)A[j]=1}
+  // soften by one cell, then sample smoothly at full resolution
+  const F=new Float32Array(gw*gh);for(let y=0;y<gh;y++)for(let x=0;x<gw;x++){let s=0,c=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,xx=x+dx;if(yy<0||xx<0||yy>=gh||xx>=gw)continue;s+=In[yy*gw+xx]?A[yy*gw+xx]:1;c++}F[y*gw+x]=A[y*gw+x]?s/c:Math.min(.5,s/c)*(s/c>.6?1:0)}
+  const out=new Float32Array(bw*bh);
+  for(let y=0;y<bh;y++)for(let x=0;x<bw;x++){const fx=Math.min(gw-1.001,x/g),fy=Math.min(gh-1.001,y/g),ix=fx|0,iy=fy|0,ax=fx-ix,ay=fy-iy;
+    const v=F[iy*gw+ix]*(1-ax)*(1-ay)+F[iy*gw+ix+1]*ax*(1-ay)+F[(iy+1)*gw+ix]*(1-ax)*ay+F[(iy+1)*gw+ix+1]*ax*ay;
+    out[y*bw+x]=Math.max(0,Math.min(1,(v-.35)/.3))}
+  return out;
+}
 function render(){
   const out=new ImageData(new Uint8ClampedArray(baseData.data),W,H),o=out.data,src=baseData.data;
   const q=quad;
@@ -740,17 +794,19 @@ function render(){
   for(let y=y0;y<=y1;y++)for(let xx=x0;xx<=x1;xx++){const k=(y-y0)*bw+xx-x0;if(U[k]<0)continue;const p=(y*W+xx)*4;
     if(src[p]+src[p+1]+src[p+2]>=thr){rr+=src[p];gg+=src[p+1];bb+=src[p+2];nn++}}
   const ref=nn?[rr/nn,gg/nn,bb/nn].map(v=>Math.max(30,v)):[230,230,230];
-  // per-pixel "this is blank card, not a finger" weight
+  // model of how the blank looks across its face (smooth shading allowed), fitted robustly,
+  // then a mask of pixels that match it: thumbs and covering cards don't, so they stay in front
+  const cm=cardMask(src,U,Vv,bw,bh,x0,y0,fw,fh);
   const Wt=new Float32Array(bw*bh);
   for(let k=0;k<bw*bh;k++){if(U[k]<0)continue;const xx=x0+k%bw,y=y0+((k/bw)|0),p=(y*W+xx)*4;
     const r=src[p]/ref[0],g=src[p+1]/ref[1],b=src[p+2]/ref[2],mx=Math.max(r,g,b),mn=Math.min(r,g,b),sat=mx?(mx-mn)/mx:0;
     // skin and nails are warmer than the blank card under the same light
     let bm=1;if(blob){if(blob.cuts&&blob.cuts.length){const X=xx*blob.S,Y=y*blob.S;for(const c of blob.cuts){const dd=c.r-(X*c.nx+Y*c.ny)+.3;bm=Math.min(bm,Math.max(0,Math.min(1,dd/(.8)+.5)))}}else{const bx=Math.min(blob.w-1,(xx*blob.S)|0),by=Math.min(blob.h-1,(y*blob.S)|0);bm=blob.m[by*blob.w+bx]}}
-    Wt[k]=(1-sm(.1,.24,sat))*(1-sm(.05,.11,r-b))*sm(.22,.42,mx)*bm}
+    Wt[k]=cm[k]*bm}
   const Wb=new Float32Array(bw*bh);
   for(let y=0;y<bh;y++)for(let xx=0;xx<bw;xx++){let s=0,c=0;
     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const yy=y+dy,x2=xx+dx;if(yy<0||x2<0||yy>=bh||x2>=bw)continue;s+=Wt[yy*bw+x2];c++}
-    Wb[y*bw+xx]=Math.min(Wt[y*bw+xx],s/c)*.5+s/c*.5}
+    Wb[y*bw+xx]=Wt[y*bw+xx]}
   for(let k=0;k<bw*bh;k++){const u=U[k];if(u<0)continue;const v=Vv[k];
     const iu=Math.min(fw-2,u|0),iv=Math.min(fh-2,v|0),au=u-iu,av=v-iv;
     const s0=(iv*fw+iu)*4,s1=s0+4,s2=s0+fw*4,s3=s2+4;
