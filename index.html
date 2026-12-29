@@ -138,7 +138,7 @@ function secretTap(cx,cy,b){
 let lp;
 $('title').addEventListener('pointerdown',()=>{lp=setTimeout(openSheet,800)});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>$('title').addEventListener(ev,()=>clearTimeout(lp)));
-function openSheet(){$('diag').textContent='Version 9 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
+function openSheet(){$('diag').textContent='Version 10 · last error: '+(lastErr||'none');drawSheet();$('sheet').classList.remove('hidden')}
 function drawSheet(){
   $('ranks').innerHTML=RANKS.map(r=>`<b data-r="${r}" class="${r===card.r?'on':''}">${r}</b>`).join('');
   $('suits').innerHTML=SUITS.map(s=>`<b data-s="${s}" class="${(s===card.s?'on ':'')+(isRed(s)?'red':'')}">${SYM[s]}</b>`).join('');
@@ -651,7 +651,7 @@ const LAYOUT={
   '8':[[CL,RT],[CR,RT],[CL,.5],[CR,.5],[CL,RB],[CR,RB],[CM,.342],[CM,.658]],
   '9':[[CL,RT],[CR,RT],[CL,.395],[CR,.395],[CL,.605],[CR,.605],[CL,RB],[CR,RB],[CM,.5]],
   '10':[[CL,RT],[CR,RT],[CL,.395],[CR,.395],[CL,.605],[CR,.605],[CL,RB],[CR,RB],[CM,.29],[CM,.71]]};
-/* card art: a public domain (CC0) standard deck in cards/, loaded one card at a time */
+/* card art: the Bicycle faces in cards/, loaded one card at a time */
 const art={};
 function cardArt({r,s}){
   const k=r+s;
